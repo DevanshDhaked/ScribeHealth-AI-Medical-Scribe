@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScribeHealth: interactive tutorial</title>
+<meta name="description" content="Click through ScribeHealth, an AI medical scribe: record a visit, check the AI's draft note, catch an allergy clash, approve and share. Made-up patients, scripted AI answers.">
+<style>
+  :root { --ink:#1b1b1b; --muted:#696969; --line:#e3e2e1; --bg:#f7f6f5; --brand:#2d5b74; --side2:#5b7d91; --red:#b42318; --green:#047857; --amber:#b45309; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.5 Geist, Inter, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: #e6eaed; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #7fb3e0; outline-offset: 1px; }
+  p { margin: 0; }
+
+  /* Tutorial controls (not part of the product) */
+  .proto { flex: none; background: #17384a; color: #fff; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+  .proto h1 { font-size: 15px; margin: 0; } .proto .tag { font-size: 12px; opacity: .85; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab { border: 1px solid rgba(255,255,255,.45); background: transparent; color: #fff; padding: 5px 10px; border-radius: 6px; font-size: 13px; }
+  .seg { display: flex; border: 1px solid rgba(255,255,255,.45); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; background: transparent; color: #fff; padding: 5px 10px; font-size: 13px; }
+  .tab[aria-pressed="true"], .seg button[aria-pressed="true"] { background: #fff; color: #17384a; font-weight: 600; }
+  .reset { margin-left: auto; border: 0; background: rgba(255,255,255,.15); color: #fff; padding: 5px 10px; border-radius: 6px; font-size: 13px; }
+
+  /* Tutorial bubbles and pointers: float above everything so they read as a guide */
+  .guides { position: fixed; top: 50%; right: 24px; transform: translateY(-50%); width: 270px; z-index: 15; display: flex; flex-direction: column; gap: 14px; }
+  .gextra { display: flex; flex-direction: column; gap: 14px; }
+  .guide.min + .gextra { display: none; } .guide.min { align-self: flex-end; }
+  .guide { background: #fff7cc; color: #3d3200; border: 2px solid #f2c94c; border-radius: 14px; padding: 10px 14px 12px; font-size: 14px; line-height: 1.45; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  .guide .gh { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8a6d00; margin-bottom: 4px; }
+  .guide .gh button { border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; padding: 0; }
+  .guide .gx { font-size: 18px !important; line-height: 1 !important; padding: 0 4px !important; }
+  .guide b { color: #5c4500; }
+  .guide .said { background: #fffdf0; border-left: 3px solid #e0a800; padding: 6px 9px; margin-top: 8px; border-radius: 4px; }
+  .gbtn { margin-top: 8px; border: 1px solid #d9ae1f; background: #ffe88a; color: #4a3800; font-weight: 700; font-size: 13px; padding: 5px 10px; border-radius: 7px; }
+  .guide.min { width: auto; padding: 6px 12px; animation: guideBlink .8s step-end infinite; }
+  .guide.min .gt, .guide.min .gx { display: none; } .guide.min .gh { margin: 0; }
+  @keyframes guideBlink { 0% { background: #fff7cc; border-color: #f2c94c; } 50% { background: #b9f3cc; border-color: #4fbf7d; } }
+  .pointers { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 16; pointer-events: none; overflow: visible; }
+  .pointers path.arrow { fill: none; stroke: #e0a800; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 7 6; animation: march 1s linear infinite; }
+  .pointers .ring { fill: none; stroke: #e0a800; stroke-width: 2.5; animation: pulse 1.4s ease-in-out infinite; }
+  .scrollhint { position: fixed; z-index: 17; transform: translateX(-50%); background: #fff7cc; color: #5c4500; border: 2px solid #e0a800; border-radius: 999px; padding: 5px 14px; font-size: 13px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  @keyframes march { to { stroke-dashoffset: -13; } } @keyframes pulse { 50% { opacity: .35; } } @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* The product */
+  .app { display: grid; grid-template-columns: 210px minmax(0,1fr); grid-template-rows: minmax(0,1fr); flex: 1; min-height: 0; margin: 12px; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.12); background: var(--bg); }
+  .side { background: var(--brand); color: #fff; padding: 16px 10px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+  .logo { font-weight: 700; padding: 0 8px 12px; border-bottom: 1px solid rgba(255,255,255,.18); margin-bottom: 10px; }
+  .role { align-self: flex-start; font-size: 10px; font-weight: 700; letter-spacing: .1em; background: rgba(16,185,129,.25); color: #8ff0c4; border-radius: 99px; padding: 2px 9px; margin: 0 0 8px 6px; }
+  .nav { text-align: left; border: 0; background: transparent; color: #dfe8ed; padding: 8px 10px; border-radius: 8px; }
+  .nav.on { background: var(--side2); color: #fff; }
+  .me { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid rgba(255,255,255,.18); font-size: 13px; } .me small { display: block; color: #cfdce4; }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+  .crumb { padding: 10px 24px; border-bottom: 1px solid var(--line); color: var(--muted); } .crumb b { color: var(--ink); font-weight: 500; }
+  .feed { flex: 1; overflow-y: auto; padding: 24px 318px 40px 28px; }
+  h2 { font-size: 22px; margin: 0; letter-spacing: -.01em; } h3 { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+  .sub { color: var(--muted); } .small { font-size: 12px; color: var(--muted); }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .between { justify-content: space-between; }
+  .btn { border: 1px solid #d3d2d0; background: #fbfafa; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; } .btn.ok { background: #047857; border-color: #047857; color: #fff; } .btn.danger { background: #dc2626; border-color: #dc2626; color: #fff; } .btn.text { border-color: transparent; background: transparent; color: var(--muted); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; } .btn.wide { width: 100%; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .chip { display: inline-block; border: 1px solid var(--line); border-radius: 99px; padding: 2px 10px; font-size: 12px; font-weight: 500; }
+  .chip.sev { color: var(--red); background: #fdecea; border-color: #f6c9c4; }
+  .chip.UNDER_REVIEW { background: #fff5e8; color: #9a4a06; border-color: #f3cf9f; } .chip.APPROVED { background: #e2f6ec; color: #05603a; border-color: #a9dfc4; } .chip.REJECTED { background: #fdecea; color: var(--red); border-color: #f6c9c4; }
+  .list { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .li { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 12px 16px; } .li:last-child { border-bottom: 0; } button.li:hover { background: #f0efed; }
+  .li b { display: block; }
+  .ttabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 16px; }
+  .ttab { border: 0; background: transparent; color: var(--muted); padding: 5px 11px; border-radius: 8px; font-weight: 500; } .ttab.on { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.14); }
+  label.f { display: block; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 14px 0 5px; }
+  input[type=text], textarea, select { border: 1px solid #dad9d7; border-radius: 8px; background: #fbfafa; padding: 7px 10px; width: 100%; }
+  textarea { resize: vertical; min-height: 58px; display: block; field-sizing: content; } textarea:disabled { background: #efeeec; color: #5f5f5f; }
+  .banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-weight: 500; border: 1px solid; }
+  .banner.good { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; } .banner.bad { background: #fef2f2; border-color: #fecaca; color: #991b1b; font-weight: 400; } .banner.wait { background: #fffbeb; border-color: #fcd34d; color: #78350f; }
+  .med { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .med .full { grid-column: 1/-1; font-weight: 600; }
+  .paper { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 18px; font-size: 12px; line-height: 1.6; } .paper .lh { border-bottom: 2px solid var(--brand); padding-bottom: 8px; margin-bottom: 10px; color: var(--brand); } .paper .lh b { font-size: 15px; display: block; } .paper ul, .paper ol { margin: 2px 0 8px; padding-left: 18px; }
+  .menu { position: absolute; right: 0; top: 36px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.16); padding: 6px; z-index: 3; width: 215px; } .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: 6px; } .menu button:hover { background: #f0efed; }
+  .transcript p { color: #4b4b4b; margin-bottom: 12px; }
+  .spin { width: 26px; height: 26px; border: 3px solid #d8d7d5; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; margin: 0 auto 14px; }
+  .center { text-align: center; padding: 34px 10px; color: var(--muted); } .center .btn { margin-top: 12px; color: var(--ink); } .center .btn.primary { color: #fff; }
+  .report { background: #fff; border-radius: 10px; padding: 30px 34px; max-width: 680px; } .report hr { border: 0; border-top: 2px solid #222; margin: 12px 0 18px; } .report section { margin-bottom: 14px; }
+  .phone { width: min(350px,100%); background: #e9e2d8; border: 9px solid #20262a; border-radius: 30px; min-height: 430px; overflow: hidden; } .phone .ph { background: #14574c; color: #fff; padding: 11px 16px; font-weight: 600; } .bubble { background: #fff; margin: 14px 12px; border-radius: 10px; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; }
+  .overlay { position: absolute; inset: 0; background: rgba(40,45,48,.5); display: grid; place-items: center; padding: 16px 318px 16px 16px; z-index: 10; }
+  .modal { background: var(--bg); border-radius: 14px; width: min(410px,100%); max-height: 100%; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,.3); padding: 22px; } .modal ul { padding-left: 18px; margin: 6px 0 0; color: #555; }
+  .check { display: flex; gap: 10px; margin: 16px 0; } .check input { margin-top: 4px; }
+  .rec { background: #dc2626; color: #fff; text-align: center; margin: -22px -22px 20px; padding: 9px; font-weight: 600; } .rec.paused { background: #b45309; }
+  .mic { width: 96px; height: 96px; margin: 0 auto 14px; border: 1px solid var(--brand); background: #e8eff3; display: grid; place-items: center; font-size: 38px; }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #1d1c1d; color: #fff; padding: 10px 16px; border-radius: 8px; max-width: min(560px,90vw); z-index: 20; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+
+  @media (min-width: 761px) and (max-width: 1260px) { .grid2.rx { grid-template-columns: 1fr; } .app { grid-template-columns: 160px minmax(0,1fr); } }
+  @media (max-width: 760px) {
+    /* Phone: the tutorial starts closed so it never covers the buttons */
+    body { height: auto; min-height: 100vh; padding-bottom: 60px; } .app { grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr; margin: 8px; min-height: 80vh; }
+    .side { flex-direction: row; padding: 8px; } .side .logo, .side .role, .side .me { display: none; }
+    .feed { padding: 16px; } .grid2 { grid-template-columns: 1fr; } .overlay { position: fixed; padding: 16px; }
+    .proto { padding-right: 16px; } .guides { top: auto; bottom: 10px; right: 10px; width: min(300px,85vw); transform: none; } .gextra, .pointers, .scrollhint { display: none !important; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<header class="proto">
+  <div><h1>ScribeHealth · Tutorial</h1><div class="tag">Made-up patients · AI answers are scripted · not medical advice</div></div>
+  <div class="tabs" role="group" aria-label="Scenario" id="tabs"></div>
+  <div class="seg" role="group" aria-label="Whose screen" id="seg"></div>
+  <button class="reset" data-act="restart">Restart scenario</button>
+</header>
+<div class="app">
+  <nav class="side" id="side" aria-label="App"></nav>
+  <main class="main"><div class="crumb" id="crumb"></div><div class="feed" id="feed"></div><div id="modal"></div></main>
+</div>
+<div class="guides"><aside class="guide" id="guide" aria-label="Tutorial"><div class="gh"><button data-act="gopen">💡 Tutorial</button><button class="gx" data-act="gmin" aria-label="Hide tutorial">×</button></div><div class="gt" id="gtext" aria-live="polite"></div></aside><div class="gextra" id="gextra"></div></div>
+<button class="scrollhint" id="scrollhint" hidden></button>
+<svg class="pointers" aria-hidden="true"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#e0a800"/></marker></defs><g id="pgroup"></g></svg>
+
+<script>
+/* ---------- Made-up patients and the scripted "AI" answers ---------- */
+const CASES = [
+  {"template":"general_opd","patient":{"name":"Ananya Iyer","age":29,"gender":"Female","email":"ananya.iyer@example.com","phone":"+91 00000 00001","allergies":[{"substance":"Penicillin","severity":"severe","reaction":"Hives and swelling"}],"emergencyContact":{"name":"Karthik Iyer","relationship":"Brother","phone":"+91 00000 00011"}},"transcript":"Doctor: Good morning, Ananya. What brings you in today?\n\nPatient: I have had a fever for three days, and a very sore throat. It hurts to swallow.\n\nDoctor: Any cough or cold?\n\nPatient: No cough. Some body ache in the evenings.\n\nDoctor: Let me check. Temperature is 101.2. Your throat is red and the tonsils are swollen with white patches. This looks like bacterial tonsillitis. I will start Amoxicillin 500 mg, one capsule three times a day for five days after food, and Paracetamol 650 mg when you have fever.\n\nPatient: Should I do any test?\n\nDoctor: Not today. Drink warm fluids, rest your voice, and come back in five days if you are not better.","note":{"subjective":"Fever for 3 days with a very sore throat and pain on swallowing. Body ache in the evenings. No cough or cold.","objective":"Temperature 101.2 F. Throat red, tonsils swollen with white patches.","assessment":"Acute sore throat with fever, likely bacterial.","diagnosis":"Acute bacterial tonsillitis","prescription":"Amoxicillin 500 mg, 1 capsule three times daily for 5 days after food.\nParacetamol 650 mg as needed for fever.","advice":"Warm fluids and voice rest.","follow_up":"Review in 5 days if not better."},"entities":{"symptoms":["Fever for 3 days","Sore throat","Pain on swallowing","Body ache in the evenings"],"diagnoses":["Acute bacterial tonsillitis"],"medications":[{"name":"Amoxicillin 500 mg","dosage":"1 capsule","frequency":"3 times daily"},{"name":"Paracetamol 650 mg","dosage":"1 tablet","frequency":"As needed (SOS)"}],"allergies":[],"vitals":[{"metric":"Temperature","value":"101.2","unit":"F"}],"treatmentPlans":["Warm fluids and voice rest","Review in 5 days if not better"]},"rx":{"whatsWrong":"You have a bacterial throat infection. It is causing your fever and the pain when you swallow.","medicines":[{"name":"Cap Amoxicillin 500mg","dose":"1 capsule","frequency":"3 times daily","duration":"5 days","timing":"After food"},{"name":"Tab Paracetamol 650mg","dose":"1 tablet","frequency":"As needed (SOS)","duration":"3 days","timing":"After food"}],"nextSteps":["Drink warm fluids and rest your voice","Come back in 5 days if you are not better"]}},
+  {"template":"cardiology","patient":{"name":"Rohan Deshmukh","age":52,"gender":"Male","email":"rohan.deshmukh@example.com","phone":"+91 00000 00002","chronicConditions":[{"name":"Hypertension","icdCode":"I10","diagnosedYear":2019}],"insuranceDetails":{"provider":"Sample Health Insurance","policyNumber":"DEMO-20451"}},"transcript":"Doctor: How have you been since the last visit, Rohan?\n\nPatient: I get breathless while climbing stairs. No chest pain.\n\nDoctor: Are you taking your tablets every day?\n\nPatient: I miss them two or three times a week.\n\nDoctor: Your BP is 158 over 96 and pulse is 84. The ECG today is normal. Please take Telmisartan 40 mg every morning without missing, cut down on salt, and walk for thirty minutes daily. We will do an echo and see you in two weeks.","note":{"subjective":"Breathless while climbing stairs. No chest pain. Misses BP tablets 2 to 3 times a week.","objective":"BP 158/96 mmHg. Pulse 84. ECG normal.","assessment":"Uncontrolled hypertension, likely from missed doses.","plan":"Echocardiogram. Less salt. Walk 30 minutes daily.","medications":"Telmisartan 40 mg, 1 tablet every morning.","follow_up":"Review in 2 weeks with echo report."},"entities":{"symptoms":["Breathless on climbing stairs"],"diagnoses":["Uncontrolled hypertension"],"medications":[{"name":"Telmisartan 40 mg","dosage":"1 tablet","frequency":"Once daily"}],"allergies":[],"vitals":[{"metric":"Blood pressure","value":"158/96","unit":"mmHg"},{"metric":"Pulse","value":"84","unit":"bpm"}],"treatmentPlans":["Echocardiogram","Reduce salt","Walk 30 minutes daily","Review in 2 weeks"]},"rx":{"whatsWrong":"Your blood pressure is high because some tablets were missed. Taking them every day will bring it down.","medicines":[{"name":"Tab Telmisartan 40mg","dose":"1 tablet","frequency":"Once daily","duration":"30 days","timing":"Before food"}],"nextSteps":["Get a heart scan (echo) done","Cut down on salt and walk 30 minutes a day","Come back in 2 weeks with the report"]}},
+  {"template":"pediatric","patient":{"name":"Kabir Nair","age":6,"gender":"Male","phone":"+91 00000 00003","allergies":[{"substance":"Dust mites","severity":"mild"}],"emergencyContact":{"name":"Divya Nair","relationship":"Mother","phone":"+91 00000 00003"}},"transcript":"Mother: Kabir has had a cough for a week and I hear wheezing at night.\n\nDoctor: Is he eating and playing normally?\n\nMother: He eats well but gets tired quickly.\n\nDoctor: Oxygen is 98 percent, weight is 20 kilos. I hear a mild wheeze on both sides. This looks like mild asthma set off by dust. Use the Salbutamol inhaler with a spacer, two puffs when he wheezes. Wash his bedsheets in hot water every week. If he breathes fast or cannot speak full sentences, go to the hospital at once. See me in one week.","note":{"subjective":"Cough for 1 week with wheezing at night. Eating well. Tires quickly.","objective":"SpO2 98%. Weight 20 kg. Mild wheeze on both sides.","assessment":"Mild asthma, likely set off by dust.","plan":"Salbutamol inhaler with spacer, 2 puffs when wheezing.","parent_instructions":"Wash bedsheets in hot water weekly. Go to hospital at once if breathing is fast or he cannot speak full sentences.","follow_up":"Review in 1 week."},"entities":{"symptoms":["Cough for 1 week","Wheezing at night","Tires quickly"],"diagnoses":["Mild asthma"],"medications":[{"name":"Salbutamol inhaler","dosage":"2 puffs","frequency":"As needed (SOS)"}],"allergies":[],"vitals":[{"metric":"SpO2","value":"98","unit":"%"},{"metric":"Weight","value":"20","unit":"kg"}],"treatmentPlans":["Wash bedsheets in hot water weekly","Review in 1 week"]},"rx":{"whatsWrong":"Kabir has mild asthma. Dust is making his airways tight, which causes the cough and wheeze.","medicines":[{"name":"Salbutamol inhaler with spacer","dose":"2 puffs","frequency":"As needed (SOS)","duration":"1 week","timing":"Any time"}],"nextSteps":["Wash bedsheets in hot water every week","Go to hospital at once if he breathes fast or cannot speak full sentences"]}},
+  {"template":"mental_health_soap","patient":{"name":"Meera Joshi","age":34,"gender":"Female","email":"meera.joshi@example.com","phone":"+91 00000 00004"},"transcript":"Doctor: How have the last two weeks been, Meera?\n\nPatient: I have trouble sleeping, and I worry about work all the time.\n\nDoctor: Any thoughts of harming yourself?\n\nPatient: No, never.\n\nDoctor: Thank you for telling me. You seem tired but you are speaking clearly. Let us keep a sleep diary, try the breathing exercise before bed, and meet again next week.","note":{"subjective":"Trouble sleeping for 2 weeks. Constant worry about work.","objective":"Looks tired. Speech clear and organised.","assessment":"Anxiety symptoms with poor sleep.","plan":"Sleep diary. Breathing exercise before bed. Review next week.","safety_assessment":"Asked directly. Denies any thoughts of self-harm."},"entities":{"symptoms":["Trouble sleeping","Constant worry about work"],"diagnoses":["Anxiety symptoms"],"medications":[],"allergies":[],"vitals":[],"treatmentPlans":["Sleep diary","Breathing exercise before bed","Review next week"]},"rx":{"whatsWrong":"Worry about work is keeping your mind busy at night and affecting your sleep.","medicines":[],"nextSteps":["Write a sleep diary every morning","Do the breathing exercise before bed","Meet again next week"]}},
+  {"template":"physiotherapy","patient":{"name":"Suresh Reddy","age":61,"gender":"Male","phone":"+91 00000 00005","chronicConditions":[{"name":"Type 2 diabetes","icdCode":"E11.9","diagnosedYear":2014}]},"transcript":"Doctor: Is the right knee any better, Suresh?\n\nPatient: The knee pain is less, maybe four out of ten now. Stairs are still hard.\n\nDoctor: It bends to 115 degrees today, up from 100. We did heat and quad strengthening. At home, do straight leg raises, ten times, three rounds a day. See you on Friday.","note":{"subjective":"Right knee pain down to 4/10. Stairs still hard.","objective":"Knee bends to 115 degrees, up from 100.","assessment":"Knee osteoarthritis, improving.","treatment":"Heat therapy and quadriceps strengthening.","home_exercise_program":"Straight leg raises, 10 times, 3 rounds a day.","plan":"Next session on Friday."},"entities":{"symptoms":["Right knee pain 4/10"],"diagnoses":["Knee osteoarthritis"],"medications":[],"allergies":[],"vitals":[{"metric":"Knee flexion","value":"115","unit":"degrees"}],"treatmentPlans":["Straight leg raises, 10 x 3 daily"]},"rx":{"whatsWrong":"Your knee joint is worn, but it is getting stronger and bending better.","medicines":[],"nextSteps":["Straight leg raises, 10 times, 3 rounds a day"]}},
+  {"template":"surgical_followup","patient":{"name":"Lakshmi Venkatesan","age":48,"gender":"Female","email":"lakshmi.v@example.com","phone":"+91 00000 00006"},"transcript":"Doctor: It is ten days since the gallbladder surgery. How do you feel?\n\nPatient: Much better. A little itching near the stitches.\n\nDoctor: The wound is clean and dry, no redness. I will remove the stitches today. No heavy lifting for four weeks. Come back in one month.","note":{"wound_assessment":"Clean and dry. No redness or discharge. Stitches removed today.","subjective":"Feels much better. Mild itching near the stitches.","objective":"Day 10 after gallbladder removal. No fever.","assessment":"Healing well, no complications.","plan":"No heavy lifting for 4 weeks.","next_review":"1 month."},"entities":{"symptoms":["Mild itching near stitches"],"diagnoses":["Healing well after gallbladder removal"],"medications":[],"allergies":[],"vitals":[],"treatmentPlans":["No heavy lifting for 4 weeks","Review in 1 month"]},"rx":{"whatsWrong":"Your surgery wound is healing well.","medicines":[],"nextSteps":["No heavy lifting for 4 weeks","Come back in 1 month"]}}
+];
+const TEMPLATES = {
+  general_opd: {"label":"General OPD","fields":[{"key":"subjective","label":"Subjective"},{"key":"objective","label":"Objective"},{"key":"assessment","label":"Assessment"},{"key":"diagnosis","label":"Diagnosis"},{"key":"prescription","label":"Prescription"},{"key":"advice","label":"Advice"},{"key":"follow_up","label":"Follow-up"}]},
+  mental_health_soap: {"label":"Mental Health (SOAP)","fields":[{"key":"subjective","label":"Subjective"},{"key":"objective","label":"Objective"},{"key":"assessment","label":"Assessment"},{"key":"plan","label":"Plan"},{"key":"safety_assessment","label":"Safety Assessment"}]},
+  physiotherapy: {"label":"Physiotherapy","fields":[{"key":"subjective","label":"Subjective"},{"key":"objective","label":"Objective"},{"key":"assessment","label":"Assessment"},{"key":"treatment","label":"Treatment"},{"key":"home_exercise_program","label":"Home Exercise Program"},{"key":"plan","label":"Plan"}]},
+  pediatric: {"label":"Pediatric","fields":[{"key":"subjective","label":"Subjective"},{"key":"objective","label":"Objective"},{"key":"assessment","label":"Assessment"},{"key":"plan","label":"Plan"},{"key":"parent_instructions","label":"Parent Instructions"},{"key":"follow_up","label":"Follow-up"}]},
+  cardiology: {"label":"Cardiology","fields":[{"key":"subjective","label":"Subjective"},{"key":"objective","label":"Objective"},{"key":"assessment","label":"Assessment"},{"key":"plan","label":"Plan"},{"key":"medications","label":"Medications"},{"key":"follow_up","label":"Follow-up"}]},
+  surgical_followup: {"label":"Surgical Follow-up","fields":[{"key":"wound_assessment","label":"Wound Assessment"},{"key":"subjective","label":"Subjective"},{"key":"objective","label":"Objective"},{"key":"assessment","label":"Assessment"},{"key":"plan","label":"Plan"},{"key":"next_review","label":"Next Review"}]}
+};
+const WHEN = ["30 December 2026", "29 December 2026", "28 December 2026", "27 December 2026", "26 December 2026", "25 December 2026"];
+const LEN = ["4m 32s", "5m 41s", "5m 5s", "21m 0s", "6m 58s", "3m 16s"];
+const STATUS = { UNDER_REVIEW: "Under review", APPROVED: "Approved", REJECTED: "Rejected", RECORDED: "Recorded", TRANSCRIBED: "Transcribed" };
+const AZITHRO = "Azithromycin 500 mg, 1 tablet once daily for 3 days.";
+const CLASH = { penicillin: ["amoxicillin", "amoxycillin", "ampicillin", "augmentin", "cloxacillin", "piperacillin", "penicillin"] };
+
+const SCEN = {
+  visit:   { label: "1 · Full visit", p: 0, page: "patient" },
+  mistake: { label: "2 · AI makes a mistake", p: 1, page: "session" },
+  special: { label: "3 · Specialty note", p: 3, page: "session" },
+  failed:  { label: "4 · Something fails", p: 2, page: "session" },
+  admin:   { label: "5 · Clinic admin", p: 0, page: "users" },
+};
+
+/* ---------- State ---------- */
+let S;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const copy = (o) => JSON.parse(JSON.stringify(o));
+const newSession = (i, status) => ({ status, tmpl: CASES[i].template, note: copy(CASES[i].note), rx: copy(CASES[i].rx), transcript: true });
+function fresh(id) {
+  const ses = CASES.map((_, i) => newSession(i, [2, 4, 5].includes(i) ? "APPROVED" : "UNDER_REVIEW"));
+  if (id === "visit") ses[0] = null;
+  if (id === "mistake") ses[1].note.objective = ses[1].note.objective.replace("158/96", "138/96"); // the planted AI mistake
+  if (id === "failed") Object.assign(ses[2], { status: "RECORDED", transcript: false, note: null });
+  return { scen: id, p: SCEN[id].p, page: SCEN[id].page, view: "doctor", tab: id === "failed" ? "transcript" : "note", modal: null, consent: false, heard: 0, paused: false,
+    ses, seen: {}, busy: "", menu: false, shared: false, tried: false, imranOff: false,
+    log: [["30 Dec, 6:58 PM", "arjun@sehatclinic.example", "Approved", "Physiotherapy note"], ["30 Dec, 6:57 PM", "arjun@sehatclinic.example", "Edited", "Physiotherapy note: plan"], ["30 Dec, 5:20 PM", "kavita@sehatclinic.example", "Rx shared", "Prescription, WhatsApp"], ["30 Dec, 5:11 PM", "kavita@sehatclinic.example", "Rejected", "General OPD note"]] };
+}
+const cur = () => S.ses[S.p], who = () => CASES[S.p].patient, first = () => who().name.split(" ")[0];
+const isAdmin = () => S.scen === "admin";
+const locked = () => cur()?.status === "APPROVED";
+const clashes = (text) => (who().allergies || []).flatMap(a => (CLASH[a.substance.toLowerCase()] || []).filter(m => text.toLowerCase().includes(m)).map(() => a));
+const noteMeds = () => { const n = cur()?.note || {}; return n.prescription ?? n.medications ?? ""; };
+const noteClash = () => clashes(noteMeds()).length > 0;
+const rxClash = () => cur().rx.medicines.filter(m => clashes(m.name).length);
+
+// Same visit, other headings: what a different template would hold
+function noteFor(i, t) {
+  const c = CASES[i], n = c.note; if (t === c.template) return copy(n);
+  const meds = c.rx.medicines.map(m => `${m.name}, ${m.dose}, ${m.frequency}.`).join("\n") || "None prescribed.";
+  const next = c.entities.treatmentPlans.find(x => /review/i.test(x)) || n.next_review || "Not mentioned in the consultation.";
+  const alt = { diagnosis: n.assessment, prescription: meds, medications: meds, advice: n.plan, plan: n.advice, follow_up: next, next_review: next };
+  return Object.fromEntries(TEMPLATES[t].fields.map(f => [f.key, n[f.key] ?? alt[f.key] ?? "Not mentioned in the consultation."]));
+}
+// "Re-read from note": turn the note's medicine lines back into prescription rows
+function readMeds(i) {
+  const n = S.ses[i].note, text = n.prescription ?? n.medications; if (text === undefined) return copy(CASES[i].rx.medicines);
+  return text.split("\n").filter(l => l.trim() && !/^none/i.test(l)).map(l => {
+    const known = CASES[i].rx.medicines.find(m => l.toLowerCase().includes(m.name.toLowerCase().replace(/^(tab|cap) /, "").split(" ")[0]));
+    if (known) return copy(known);
+    if (/azithromycin/i.test(l)) return { name: "Tab Azithromycin 500mg", dose: "1 tablet", frequency: "Once daily", duration: "3 days", timing: "After food" };
+    return { name: l.split(",")[0].trim(), dose: "", frequency: "", duration: "", timing: "" };
+  });
+}
+
+/* ---------- The tutorial: what to say and what to point at ---------- */
+const T = (sel, note) => ({ sel, note });
+const tabTo = (t) => `[data-tab="${t}"]`;
+function guide() {
+  const s = cur(), n = first();
+  if (isAdmin()) return adminGuide();
+  if (S.view === "patient") return S.shared
+    ? { text: `<b>What ${n} gets.</b> Plain words, not medical shorthand. In the real app this opens WhatsApp with the message typed in and downloads the PDF, so the doctor still presses send.<br><br>That's the whole visit. Try <b>2 · AI makes a mistake</b> next.`, t: [T('[data-scen="mistake"]')] }
+    : { text: `<b>Nothing has been sent yet.</b> ${n} only gets something after the doctor approves the note and shares it. Go back to <b>Doctor</b>.`, t: [T('[data-view="doctor"]')] };
+  if (S.modal === "consent") return S.consent
+    ? { text: `<b>Consent given.</b> The time is saved with the visit. Click <b>Start recording</b>. This tutorial does not use your microphone.`, t: [T('[data-act="startRec"]')] }
+    : { text: `<b>Permission comes first.</b> Recording can't start until the doctor confirms the patient agreed. <b>Tick the box.</b>`, t: [T("#consent")] };
+  if (S.modal === "rec") { const l = lines(); return { text: `<b>The doctor just talks to the patient.</b> No typing. This is what's being said:<div class="said">${esc(l[Math.min(S.heard, l.length - 1)])}</div><br>Click <b>End session</b> whenever you like.`, t: [T('[data-act="endRec"]')] }; }
+  if (S.modal === "work") return { text: `<b>The AI is working.</b> It turns speech into text, then writes a draft note and pulls out key facts. In the real app this takes about 15 to 30 seconds.`, t: [] };
+  if (S.busy) return { text: `<b>One moment.</b> The AI is ${S.busy}.`, t: [] };
+  if (S.p !== SCEN[S.scen].p) return { text: `<b>You're looking around.</b> That's fine. To carry on with this scenario, go back to <b>${esc(CASES[SCEN[S.scen].p].patient.name)}</b>.`, t: [], btn: ["home", "Take me back"] };
+  if (S.page === "report") { return { text: `<b>A clean report to print or file.</b> ${locked() ? "It's final, because the doctor approved it." : "It is marked <b>Draft</b> until the doctor approves it."} ${locked() ? doneText() : ""}`, t: [T(locked() ? nextScen() : '[data-act="back"]')] }; }
+  if (!s) return S.page === "patient"
+    ? { text: `<b>Meet ${n}.</b> They have a fever and a sore throat. You are Dr. Arjun Mehta. Click <b>New Session</b> to start the visit.`, t: [T('[data-act="new"]'), T(".chip.sev", `<b>Remember this one:</b> a severe penicillin allergy. It matters later.`)] }
+    : { text: `<b>${n}'s visit hasn't started.</b> Open ${n}'s page to begin.`, t: [T('[data-open="0"]')] };
+  if (S.page !== "session") return { text: `<b>The visit is saved here.</b> Open it to carry on.`, t: [T(`[data-ses="${S.p}"]`)] };
+  return { visit: visitGuide, mistake: mistakeGuide, special: specialGuide, failed: failedGuide }[S.scen]();
+}
+const nextScen = () => ({ visit: '[data-scen="mistake"]', mistake: '[data-scen="special"]', special: '[data-scen="failed"]', failed: '[data-scen="admin"]' }[S.scen]);
+const doneText = () => ({ visit: "Try <b>2 · AI makes a mistake</b> next.", mistake: "Try <b>3 · Specialty note</b> next.", special: "Try <b>4 · Something fails</b> next.", failed: "Try <b>5 · Clinic admin</b> next." }[S.scen]);
+const rejectedStep = () => ({ text: `<b>Rejected.</b> The draft can't be used now. Click <b>Regenerate note</b> to have the AI write it again from the same conversation.`, t: [T('[data-act="regen"]')] });
+function visitGuide() {
+  if (cur().status === "REJECTED") return S.tab === "note" ? rejectedStep() : { text: `<b>The note was rejected.</b> Open <b>Clinical note</b> to write it again.`, t: [T(tabTo("note"))] };
+  if (locked()) {
+    if (S.shared) return { text: `<b>Shared.</b> Switch to <b>Patient: ${first()}</b> to see what arrived.`, t: [T('[data-view="patient"]')] };
+    if (S.tab !== "rx") return { text: `<b>Approved and locked.</b> Nobody can change this note now. Open <b>Prescription</b> to send it to ${first()}.`, t: [T(tabTo("rx"))] };
+    const warn = rxClash().length ? ` <b>The allergy warning is still showing.</b> The app warns, but the doctor decides. Restart the scenario to try the safer way.` : "";
+    return S.menu ? { text: `<b>Pick how to send it.</b> Choose <b>WhatsApp</b>.${warn}`, t: [T('[data-share="WhatsApp"]')] } : { text: `<b>Sharing is open now</b>, because the note is approved. Click <b>Share prescription</b>.${warn}`, t: [T("#share")] };
+  }
+  if (noteClash()) {
+    if (S.tab === "rx") return { text: `<b>The app caught a clash.</b> Amoxicillin is a type of penicillin, and ${first()} is severely allergic to it. Fix it in the note first: open <b>Clinical note</b>.`, t: [T(tabTo("note")), T(".banner.bad", `This check uses a <b>short list</b> of medicines. It helps the doctor but doesn't replace them.`)] };
+    if (S.seen.rx) return { text: `<b>Change the medicine.</b> The doctor can edit any box. Replace Amoxicillin with one that isn't a penicillin.`, t: [T("#f-prescription")], btn: ["fixMed", "Change it for me"] };
+    if (S.tab === "facts") return { text: `<b>Key facts, sorted.</b> Symptoms, medicines and readings pulled from the conversation. Now open <b>Prescription</b>.`, t: [T(tabTo("rx"))] };
+    return { text: `<b>The AI wrote a draft.</b> It's marked <b>Under review</b>: nothing counts until the doctor approves it. Open <b>Prescription</b> to see what ${first()} would get.`, t: [T(tabTo("rx")), T(tabTo("facts"), `Curious? <b>Entities</b> lists the key facts the AI found. <b>Transcript</b> has every word.`)] };
+  }
+  if (rxClash().length) return S.tab === "rx" ? { text: `<b>The note is fixed, the prescription isn't yet.</b> Click <b>Re-read from note</b> to update it.`, t: [T('[data-act="reread"]')] } : { text: `<b>Medicine changed and saved.</b> Now open <b>Prescription</b> to bring the change across.`, t: [T(tabTo("rx"))] };
+  if (S.tab !== "note") return { text: `<b>Warning gone.</b> Download and sharing stay off until the note is approved. Open <b>Clinical note</b>.`, t: [T(tabTo("note"))] };
+  return { text: `<b>Everything checks out.</b> Click <b>Approve note</b>. After that it's locked for good.`, t: [T('[data-act="approve"]')] };
+}
+function mistakeGuide() {
+  const s = cur(), wrong = s.note && /138/.test(s.note.objective || "");
+  if (s.status === "REJECTED") return S.tab === "note" ? rejectedStep() : { text: `<b>The note was rejected.</b> Open <b>Clinical note</b>.`, t: [T(tabTo("note"))] };
+  if (locked()) return { text: wrong ? `<b>You approved the wrong number.</b> That's why the doctor's check matters: the AI can't tell it is wrong. Restart the scenario to catch it.` : `<b>Right number, approved and locked.</b> The AI drafts, the doctor decides. ${doneText()}`, t: [T(wrong ? '[data-act="restart"]' : nextScen())] };
+  if (!S.seen.transcript) return { text: `<b>One number in this note is wrong.</b> We planted it to show why a doctor must check. Open <b>Transcript</b> to compare with what was really said.`, t: [T(tabTo("transcript")), T("#f-objective", `The AI wrote a blood pressure of <b>138/96</b>. Hold on to that.`)] };
+  if (S.tab === "transcript" && wrong) return { text: `<b>The doctor said 158 over 96</b>, not 138. That changes how serious it is. Go back to <b>Clinical note</b>.`, t: [T(tabTo("note")), T("#line-bp", `What was really said.`)] };
+  if (S.tab !== "note") return { text: `Open <b>Clinical note</b> to carry on.`, t: [T(tabTo("note"))] };
+  if (wrong) return { text: `<b>Two ways to fix it.</b> Type the right number yourself: 158/96.`, t: [T("#f-objective"), T('[data-act="reject"]', `Or click <b>Reject</b> to throw the draft away and have it written again.`)], btn: ["fixBp", "Type it for me"] };
+  return { text: `<b>Now it matches the conversation.</b> Every edit is recorded in the audit log. Click <b>Approve note</b>.`, t: [T('[data-act="approve"]')] };
+}
+function specialGuide() {
+  const s = cur();
+  if (s.status === "REJECTED") return S.tab === "note" ? rejectedStep() : { text: `Open <b>Clinical note</b>.`, t: [T(tabTo("note"))] };
+  if (locked()) return { text: `<b>Approved.</b> Click <b>View report</b> to see the printable version.`, t: [T('[data-act="report"]')] };
+  if (S.tab !== "note") return { text: `Open <b>Clinical note</b> to carry on.`, t: [T(tabTo("note"))] };
+  if (s.tmpl !== "mental_health_soap") return { text: `<b>Same visit, different headings.</b> The <b>Safety Assessment</b> box is gone, because this template doesn't ask for it. Switch back to <b>Mental Health (SOAP)</b>.`, t: [T("#tmpl")], btn: ["tmplBack", "Switch back for me"] };
+  if (S.tried) return { text: `<b>Safety Assessment is back.</b> The right template makes sure nothing important is skipped. Click <b>Approve note</b>.`, t: [T('[data-act="approve"]')] };
+  return { text: `<b>Different doctors need different notes.</b> There are 6 templates, and the AI picked Mental Health for this visit. Try another: choose <b>General OPD</b>.`, t: [T("#tmpl"), T("#f-safety_assessment", `Only this template has a <b>Safety Assessment</b>. ${first()} was asked directly, so the answer is on record.`)], btn: ["tmplTry", "Switch it for me"] };
+}
+function failedGuide() {
+  const s = cur();
+  if (s.status === "RECORDED") return S.tab === "transcript" ? { text: `<b>The internet dropped after the visit.</b> The recording is safe, but it was never turned into text. Click <b>Transcribe now</b> to try again.`, t: [T('[data-act="transcribe"]'), T("#recchip", `<b>Nothing is lost.</b> ${first()}'s family doesn't have to repeat anything.`)] } : { text: `<b>No note yet.</b> The recording still has to be turned into text. Open <b>Transcript</b>.`, t: [T(tabTo("transcript"))] };
+  if (s.status === "TRANSCRIBED") return S.tab === "note" ? { text: `<b>Pick up where it stopped.</b> Click <b>Generate clinical note</b>.`, t: [T('[data-act="generate"]')] } : { text: `<b>That worked.</b> The conversation is back as text. Open <b>Clinical note</b> to have the draft written.`, t: [T(tabTo("note"))] };
+  if (s.status === "REJECTED") return S.tab === "note" ? rejectedStep() : { text: `Open <b>Clinical note</b>.`, t: [T(tabTo("note"))] };
+  if (locked()) return { text: `<b>Back on track.</b> A dropped connection cost one click, not a whole visit. ${doneText()}`, t: [T(nextScen())] };
+  if (S.tab !== "note") return { text: `Open <b>Clinical note</b> to carry on.`, t: [T(tabTo("note"))] };
+  return { text: `<b>The note is ready.</b> It's a children's visit, so it has <b>Parent Instructions</b>. Check it and click <b>Approve note</b>.`, t: [T('[data-act="approve"]'), T("#f-parent_instructions", `Written for the parent: what to do at home, and when to go to hospital.`)] };
+}
+function adminGuide() {
+  if (S.view === "patient") return S.imranOff
+    ? { text: `<b>Locked out straight away.</b> The server refuses too, so an old open tab can't be used. Go back to <b>Admin: Neha</b>.`, t: [T('[data-view="doctor"]')] }
+    : { text: `<b>Dr. Imran can still get in.</b> Go back to <b>Admin: Neha</b> and switch the account off.`, t: [T('[data-view="doctor"]')] };
+  if (!S.imranOff) return S.page === "users" ? { text: `<b>You are Neha, who runs the clinic.</b> Dr. Imran Sheikh has left. Click <b>Deactivate Account</b>.`, t: [T('[data-act="toggle"]')] } : { text: `<b>Dr. Imran has left the clinic.</b> Open <b>Users</b> to switch the account off.`, t: [T('[data-nav="users"]')] };
+  if (!S.seen.imran) return { text: `<b>Done.</b> See it from the other side: switch to <b>Doctor: Imran</b>.`, t: [T('[data-view="patient"]')] };
+  if (S.page !== "audit") return { text: `<b>Who did what, and when?</b> Open <b>Audit Log</b>.`, t: [T('[data-nav="audit"]')] };
+  return { text: `<b>Every important action is written down.</b> Entries can be added but not edited or removed. The change you just made is at the top.<br><br><b>That's the full tour.</b> Pick any scenario above to replay it.`, t: [T("#log0")] };
+}
+
+/* ---------- Screens ---------- */
+const lines = () => CASES[S.p].transcript.split("\n\n");
+const chip = (s) => `<span class="chip ${s}">${STATUS[s]}</span>`;
+const opts = (list, v) => list.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
+const sesName = (i) => `${CASES[i].patient.name.replace(/ /g, "")}_${WHEN[i].replace("December", "Dec").replace(/ /g, "")}`;
+
+function renderChrome(g) {
+  $("tabs").innerHTML = Object.entries(SCEN).map(([id, s]) => `<button class="tab" aria-pressed="${S.scen === id}" data-scen="${id}">${s.label}</button>`).join("");
+  const [a, b] = isAdmin() ? ["Admin: Neha", "Doctor: Imran"] : ["Doctor: Arjun", `Patient: ${CASES[SCEN[S.scen].p].patient.name.split(" ")[0]}`];
+  $("seg").innerHTML = `<button aria-pressed="${S.view === "doctor"}" data-view="doctor">${a}</button><button aria-pressed="${S.view === "patient"}" data-view="patient">${b}</button>`;
+  const admin = isAdmin() && S.view === "doctor", nav = admin ? [["overview", "Overview"], ["users", "Users"], ["audit", "Audit Log"]] : [["patients", "Patients"], ["sessions", "Sessions"]];
+  const on = S.page === "patient" || S.page === "session" || S.page === "report" ? "patients" : S.page;
+  $("side").innerHTML = `<div class="logo">scribe health</div><span class="role">${admin ? "ADMIN PORTAL" : "CLINICIAN"}</span>` +
+    nav.map(([k, l]) => `<button class="nav ${on === k ? "on" : ""}" data-nav="${k}">${l}</button>`).join("") +
+    `<div class="me">${admin ? "Neha Kulkarni<small>Administrator</small>" : isAdmin() ? "Imran Sheikh<small>Clinician</small>" : "Arjun Mehta<small>Clinician</small>"}</div>`;
+  renderGuide(g);
+}
+function renderGuide(g) {
+  const html = g.text + (g.btn ? `<br><button class="gbtn" data-act="${g.btn[0]}">${g.btn[1]}</button>` : "");
+  if ($("gtext").dataset.h !== html) { $("gtext").innerHTML = html; $("gtext").dataset.h = html; }
+  $("gextra").innerHTML = g.t.slice(1).map(t => `<div class="guide">${t.note}</div>`).join("");
+}
+
+function screen() {
+  if (S.view === "patient") return isAdmin() ? imranScreen() : phoneScreen();
+  return { patients: patientsScreen, patient: patientScreen, sessions: sessionsScreen, session: sessionScreen, report: reportScreen, users: usersScreen, audit: auditScreen, overview: overviewScreen }[S.page]();
+}
+const patientsScreen = () => `<div class="top"><div><h2>Patients</h2><p class="sub">${CASES.length} patients</p></div></div><div class="list">${CASES.map((c, i) => `<button class="li" data-open="${i}"><span><b>${esc(c.patient.name)}</b><span class="small">${c.patient.gender} · ${c.patient.age} years old</span></span><span>→</span></button>`).join("")}</div>`;
+const sessionsScreen = () => { const l = S.ses.map((s, i) => [s, i]).filter(x => x[0]); return `<div class="top"><div><h2>Sessions</h2><p class="sub">${l.length} sessions total</p></div></div><div class="list">${l.map(([s, i]) => `<button class="li" data-ses="${i}"><span><b>${sesName(i)}</b><span class="small">${esc((s.note?.subjective || "No note yet").slice(0, 80))}</span></span><span class="row"><span class="small">${TEMPLATES[s.tmpl].label}</span>${chip(s.status)}</span></button>`).join("")}</div>`; };
+function patientScreen() {
+  const p = who(), s = cur();
+  return `<div class="top"><div><h2>${esc(p.name)}</h2><p class="sub">${p.gender} · ${p.age} years old</p></div>${s ? "" : `<button class="btn primary" data-act="new">+ New Session</button>`}</div>
+  <div class="card"><b>Medical Profile</b><div class="grid2" style="margin-top:12px">
+    <div><h3>Chronic conditions</h3>${p.chronicConditions?.map(c => `<span class="chip">${c.name}</span>`).join("") || `<i class="small">None recorded</i>`}</div>
+    <div><h3>Allergies</h3>${p.allergies?.map(a => `<span class="chip ${a.severity === "severe" ? "sev" : ""}">${a.substance} · ${a.severity}</span>`).join("") || `<i class="small">None recorded</i>`}</div>
+    ${p.emergencyContact ? `<div><h3>Emergency contact</h3>${p.emergencyContact.name}<div class="small">${p.emergencyContact.relationship}</div></div>` : ""}</div></div>
+  <h3>Sessions</h3><div class="list">${s ? `<button class="li" data-ses="${S.p}"><b>Session 1</b><span class="row">${chip(s.status)}<span class="small">${WHEN[S.p]}</span></span></button>` : `<div class="center">No sessions yet. Start a new session above.</div>`}</div>`;
+}
+function sessionScreen() {
+  const s = cur(); if (!s) return patientScreen();
+  const tabs = [["note", "Clinical note"], ["facts", "Entities"], ["rx", "Prescription"], ["transcript", "Transcript"], ["audio", "Audio"]];
+  return `<div class="top"><div><h2 style="font-size:19px">${sesName(S.p)}</h2><p class="sub">${esc(who().name)} · ${WHEN[S.p]}</p></div>${s.note ? `<button class="btn primary" data-act="report">View report</button>` : ""}</div>
+  <div class="row" style="margin-bottom:16px">${chip(s.status)}${s.note ? `<span class="chip">${TEMPLATES[s.tmpl].label}</span>` : ""}<span class="chip">${LEN[S.p]}</span><span class="chip">${who().age} yrs</span><span class="chip" id="recchip">Recording saved</span></div>
+  <div class="ttabs">${tabs.map(([k, l]) => `<button class="ttab ${S.tab === k ? "on" : ""}" aria-pressed="${S.tab === k}" data-tab="${k}">${l}</button>`).join("")}</div>
+  ${{ note: noteTab, facts: factsTab, rx: rxTab, transcript: transcriptTab, audio: () => `<div class="card center">Recording saved, ${LEN[S.p]}. This tutorial has no sound.</div>` }[S.tab]()}`;
+}
+function noteTab() {
+  const s = cur();
+  if (S.busy) return `<div class="center"><div class="spin"></div>Working…</div>`;
+  if (s.status === "RECORDED") return `<div class="center">The recording is saved but not transcribed yet. Open the Transcript tab and choose “Transcribe now”.</div>`;
+  if (!s.note) return `<div class="center">Clinical note was not generated for this session.<br><button class="btn primary" data-act="generate">Generate clinical note</button></div>`;
+  const off = locked() || s.status === "REJECTED";
+  return (locked() ? `<div class="banner good">🔒 This note has been approved and is locked for editing.</div>` : "") +
+    (s.status === "REJECTED" ? `<div class="banner bad">This note was rejected and is flagged for regeneration.<button class="btn" data-act="regen">Regenerate note</button></div>` : "") +
+    `<div class="row"><label for="tmpl" class="sub">Template:</label>${off ? `<span class="chip">${TEMPLATES[s.tmpl].label}</span>` : `<select id="tmpl" style="width:210px">${opts(Object.entries(TEMPLATES).map(([k, t]) => [k, t.label]), s.tmpl)}</select>`}</div>` +
+    TEMPLATES[s.tmpl].fields.map(f => `<label class="f" for="f-${f.key}">${f.label}</label><textarea id="f-${f.key}" data-field="${f.key}" ${off ? "disabled" : ""}>${esc(s.note[f.key])}</textarea>`).join("") +
+    (off ? "" : `<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn text" data-act="reject">Reject</button><button class="btn ok" data-act="approve">Approve note</button></div>`);
+}
+function factsTab() {
+  if (!cur().note) return `<div class="center">No facts yet. The recording needs a transcript first.</div>`;
+  const e = CASES[S.p].entities, ul = (l) => l.length ? `<ul style="margin:0;padding-left:18px">${l.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<i class="small">None mentioned</i>`;
+  return `<div class="card grid2"><div><h3>Symptoms</h3>${ul(e.symptoms)}</div><div><h3>Diagnoses</h3>${ul(e.diagnoses)}</div><div><h3>Medications</h3>${ul(e.medications.map(m => `${m.name}: ${m.dosage}, ${m.frequency}`))}</div><div><h3>Vitals</h3>${ul(e.vitals.map(v => `${v.metric}: ${v.value} ${v.unit}`))}</div><div><h3>Treatment plans & advice</h3>${ul(e.treatmentPlans)}</div><div><h3>Allergies mentioned</h3>${ul(e.allergies)}</div></div>`;
+}
+function transcriptTab() {
+  const s = cur();
+  if (S.busy) return `<div class="center"><div class="spin"></div>Transcribing…</div>`;
+  if (!s.transcript) return `<div class="card center">Audio was recorded but transcription hasn't run yet.<br><button class="btn" data-act="transcribe">Transcribe now</button></div>`;
+  return `<div class="card transcript">${lines().map(l => `<p ${/BP is/.test(l) ? 'id="line-bp"' : ""}>${esc(l)}</p>`).join("")}</div>`;
+}
+function rxPaper() {
+  const r = cur().rx, li = (l) => l.map(x => `<li>${x}</li>`).join("");
+  return `<div class="lh"><b>Sehat Family Clinic</b>Dr. Arjun Mehta · General Medicine</div><b>${esc(who().name)}</b> · Age: ${who().age} · ${WHEN[S.p]}<br><br><b>What's wrong:</b><br>${esc(r.whatsWrong)}<br><br>${r.medicines.length ? `<b>Medicines:</b><ol>${li(r.medicines.map(m => `<b>${esc(m.name)}</b><br>${esc([m.dose, m.frequency, m.duration, m.timing].filter(Boolean).join(" · "))}`))}</ol>` : ""}<b>What to do next:</b><ul>${li(r.nextSteps.map(esc))}</ul><span class="small">Sample letterhead for demonstration</span>`;
+}
+function rxTab() {
+  const s = cur(); if (!s.note) return `<div class="center">The prescription is filled in from the note, so the note comes first.</div>`;
+  const r = s.rx, ok = locked(), bad = rxClash();
+  return `<div class="grid2 rx"><div>
+    <div class="row between" style="position:relative"><h3 style="margin:0">Prescription</h3><button class="btn" id="share" data-act="menu" ${ok ? "" : "disabled"} aria-expanded="${S.menu}">Share prescription ▾</button>
+    ${S.menu ? `<div class="menu"><div class="small" style="padding:4px 10px">Send to ${esc(who().name)}</div>${(who().email ? ["Email"] : []).concat("WhatsApp", "SMS").map(c => `<button data-share="${c}">${c}</button>`).join("")}</div>` : ""}</div>
+    <label class="f" for="wrong">What's wrong</label><p class="small" style="margin-bottom:5px">Plain language, written for the patient, not the doctor.</p><textarea id="wrong">${esc(r.whatsWrong)}</textarea>
+    <div class="row between" style="margin:16px 0 8px"><h3 style="margin:0">Medicines</h3><button class="btn text" data-act="reread">↻ Re-read from note</button></div>
+    <div id="clash">${clashBox(bad)}</div>
+    ${r.medicines.map((m, i) => `<div class="med"><input type="text" class="full" aria-label="Medicine ${i + 1}" id="med-${i}" data-med="${i}" value="${esc(m.name)}"><span class="small">${esc(m.dose)}</span><span class="small">${esc(m.duration)}</span><span class="small">${esc(m.frequency)}</span><span class="small">${esc(m.timing)}</span></div>`).join("") || `<p class="small">No medicines for this visit.</p>`}
+    <label class="f">What to do next</label><ul style="margin:0;padding-left:18px">${r.nextSteps.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+    ${ok ? "" : `<p class="small" style="margin-top:14px">You can prepare and save the prescription now. Download and sharing open once the clinical note is approved.</p>`}
+    <div class="row" style="margin-top:12px"><button class="btn primary" data-act="pdf" ${ok ? "" : "disabled"}>Download PDF</button></div>
+  </div><div><p class="small" style="margin-bottom:8px">Live preview</p><div class="paper" id="paper">${rxPaper()}</div></div></div>`;
+}
+const clashBox = (bad) => bad.length ? `<div class="banner bad" role="alert"><span>${bad.map(m => { const a = clashes(m.name)[0]; return `⚠ <b>${esc(m.name)}</b> may clash with a recorded ${a.severity} allergy to <b>${a.substance}</b>.`; }).join("<br>")}</span></div>` : "";
+function reportScreen() {
+  const s = cur();
+  return `<div class="row between" style="margin-bottom:14px;max-width:680px"><button class="btn" data-act="back">← Back to session</button><button class="btn primary" data-act="print">Print / Save PDF</button></div><div class="report">${locked() ? "" : `<div class="banner wait">Draft. The doctor has not approved this note yet.</div>`}<b style="font-size:17px">Sehat Family Clinic</b><br><b>Dr. Arjun Mehta</b> <span class="sub">· General Medicine</span><hr><div class="row between" style="margin-bottom:20px"><span><b>${esc(who().name)}</b> · ${who().age} yrs · ${who().gender}</span><span>${WHEN[S.p]}</span></div><h3>${TEMPLATES[s.tmpl].label} note</h3><br>${TEMPLATES[s.tmpl].fields.filter(f => s.note[f.key]?.trim()).map(f => `<section><h3>${f.label}</h3><p style="white-space:pre-wrap">${esc(s.note[f.key])}</p></section>`).join("")}</div>`;
+}
+function phoneScreen() {
+  const r = S.ses[SCEN[S.scen].p]?.rx, p = CASES[SCEN[S.scen].p].patient;
+  const msg = S.shared && `Dear ${p.name},\n\nPlease find your prescription details below.\n\nDate: ${WHEN[SCEN[S.scen].p]}\n\nSummary:\n${r.whatsWrong}\n\n${r.medicines.length ? `Medicines:\n${r.medicines.map((m, i) => `${i + 1}. ${m.name}: ${[m.dose, m.frequency, m.duration].filter(Boolean).join(", ")}${m.timing ? ` (${m.timing})` : ""}`).join("\n")}\n\n` : ""}What to do next:\n${r.nextSteps.map(x => "• " + x).join("\n")}\n\nIf you have any questions, contact your healthcare provider.`;
+  return `<div class="phone"><div class="ph">Dr. Arjun Mehta</div>${msg ? `<div class="bubble"><b>Your prescription from ScribeHealth</b>\n\n${esc(msg)}</div>` : `<div class="center">No messages yet</div>`}</div>`;
+}
+const DOCS = [["Neha Kulkarni", "Admin"], ["Arjun Mehta", "Doctor"], ["Kavita Rao", "Doctor"], ["Imran Sheikh", "Doctor"]];
+const usersScreen = () => `<div class="top"><div><h2>Users</h2><p class="sub">Sehat Family Clinic</p></div></div><div class="list">${DOCS.map(([n, r]) => { const off = n.startsWith("Imran") && S.imranOff; return `<div class="li"><span><b>${n}</b><span class="small">${r}</span></span><span class="row"><span class="chip ${off ? "REJECTED" : "APPROVED"}">${off ? "Inactive" : "Active"}</span>${n.startsWith("Imran") ? `<button class="btn" data-act="toggle">${off ? "Activate" : "Deactivate"} Account</button>` : ""}</span></div>`; }).join("")}</div>`;
+const overviewScreen = () => `<h2>Hello, Neha</h2><p class="sub" style="margin-bottom:18px">Wednesday, 30 December 2026</p><div class="grid2"><div class="card"><h3>Total doctors</h3><h2>3</h2></div><div class="card"><h3>Active</h3><h2>${S.imranOff ? 2 : 3}</h2></div><div class="card"><h3>Inactive</h3><h2>${S.imranOff ? 1 : 0}</h2></div><div class="card"><h3>Prescriptions</h3><h2>148</h2><span class="small">Sample number</span></div></div>`;
+const auditScreen = () => `<h2>Audit Log</h2><p class="sub" style="margin-bottom:18px">Approvals, rejections, note edits and account changes.</p><div class="list">${S.log.map((l, i) => `<div class="li" id="log${i}"><span><b>${l[2]}</b><span class="small">${l[3]}</span></span><span class="small" style="text-align:right">${l[1]}<br>${l[0]}</span></div>`).join("")}</div>`;
+const imranScreen = () => S.imranOff ? `<div class="center"><div class="modal" style="margin:auto;color:var(--ink)"><span class="chip REJECTED">Access Suspended</span><h2 style="margin:12px 0 6px">Account Deactivated</h2><p class="sub">Your profile has been deactivated by the system administrator. Full workspace access is restricted.</p></div></div>` : `<h2>Hello, Imran</h2><p class="sub">Your patients and sessions would be here.</p>`;
+
+function modalHtml() {
+  if (!S.modal) return "";
+  const body = { consent: () => `<div class="row between"><div><b>Before you begin</b><div class="small">Patient consent is required</div></div><button class="btn text" data-act="close" aria-label="Close">×</button></div><div class="card" style="margin:14px 0"><b>Please inform your patient that:</b><ul><li>This session will be recorded</li><li>Audio is used only to generate clinical notes</li><li>Audio and text are sent to outside AI services to be transcribed and written up</li><li>Patient can request deletion of their recording at any time</li></ul></div><label class="check"><input type="checkbox" id="consent" ${S.consent ? "checked" : ""}><span>I have informed my patient about the recording and they have given verbal consent to proceed</span></label><button class="btn primary wide" data-act="startRec" ${S.consent ? "" : "disabled"}>Start recording</button>`,
+    rec: () => `<div class="rec ${S.paused ? "paused" : ""}">● ${S.paused ? "Recording paused" : "Recording in progress"}</div><div class="mic" aria-hidden="true">🎙</div><p style="text-align:center"><b>${esc(who().name)}</b><br><span class="small">${S.paused ? "Resume when ready" : "Proceed with your consultation as usual"}</span></p><div class="grid2" style="gap:10px;margin-top:20px"><button class="btn" data-act="pause">${S.paused ? "Resume" : "Pause"}</button><button class="btn danger" data-act="endRec">End session</button></div>`,
+    work: () => `<div class="center"><div class="spin"></div><b>${S.work}</b></div>` }[S.modal]();
+  return `<div class="overlay"><div class="modal" role="dialog" aria-modal="true" aria-label="New session">${body}</div></div>`;
+}
+const crumb = () => S.view === "patient" ? (isAdmin() ? "<b>Dashboard</b>" : `<b>${esc(CASES[SCEN[S.scen].p].patient.name)}'s phone</b>`) : ({ patients: "<b>Patients</b>", sessions: "<b>Sessions</b>", users: "<b>Users</b>", audit: "<b>Audit Log</b>", overview: "<b>Overview</b>", patient: `Patients › <b>${esc(who().name)}</b>`, session: `Patients › ${esc(who().name)} › <b>Session</b>`, report: "<b>Report</b>" }[S.page]);
+
+let lastKey;
+function render() {
+  const id = document.activeElement?.id, key = [S.scen, S.view, S.page, S.p, S.tab].join(), y = $("feed").scrollTop;
+  renderChrome(guide());
+  $("crumb").innerHTML = crumb(); $("feed").innerHTML = screen(); $("modal").innerHTML = modalHtml();
+  $("feed").scrollTop = key === lastKey ? y : 0; lastKey = key;
+  if (id && $(id)) $(id).focus({ preventScroll: true });
+  else if (S.modal && !$("modal").contains(document.activeElement)) $("modal").querySelector("input,button:not([disabled])")?.focus();
+  requestAnimationFrame(drawPointers);
+}
+
+/* ---------- Actions ---------- */
+// Scripted wait; dropped if the scenario was restarted meanwhile
+const later = (ms, fn) => { const s0 = S; setTimeout(() => { if (S === s0) { fn(); render(); } }, ms); };
+function busy(what, fn) { if (S.busy) return; S.busy = what; later(1300, () => { S.busy = ""; fn(); }); }
+function talk() { later(2600, () => { if (S.modal !== "rec") return; if (!S.paused && S.heard < lines().length - 1) S.heard++; talk(); }); }
+const setNote = (t) => { const s = cur(); s.tmpl = t; s.note = noteFor(S.p, t); s.status = "UNDER_REVIEW"; };
+const changeTemplate = (t) => { busy("rewriting the note with the new headings", () => { setNote(t); S.tried = true; toast(`Note regenerated for ${TEMPLATES[t].label}`); }); };
+const ACT = {
+  gmin: () => $("guide").classList.add("min"), gopen: () => $("guide").classList.remove("min"),
+  restart: () => go(S.scen),
+  home: () => { const c = SCEN[S.scen]; S.p = c.p; S.page = S.ses[c.p] ? "session" : "patient"; S.tab = "note"; },
+  new: () => { S.modal = "consent"; S.consent = false; }, close: () => { S.modal = null; },
+  startRec: () => { if (S.consent) { S.modal = "rec"; S.heard = 0; S.paused = false; talk(); } },
+  pause: () => { S.paused = !S.paused; },
+  endRec: () => { S.modal = "work"; S.work = "Transcribing audio…"; later(1500, () => { S.work = "Extracting entities & generating clinical note…"; later(1700, () => { S.ses[S.p] = newSession(S.p, "UNDER_REVIEW"); Object.assign(S, { modal: null, page: "session", tab: "note" }); }); }); },
+  approve: () => { cur().status = "APPROVED"; S.menu = false; toast("Note approved and locked"); $("feed").scrollTop = 0; },
+  reject: () => { cur().status = "REJECTED"; toast("Note rejected. Use “Regenerate” to create a new one."); $("feed").scrollTop = 0; },
+  regen: () => busy("writing the note again", () => { setNote(cur().tmpl); toast("Note regenerated. Review and approve when ready."); }),
+  transcribe: () => busy("turning the recording into text", () => { Object.assign(cur(), { status: "TRANSCRIBED", transcript: true }); toast("Transcript ready"); }),
+  generate: () => busy("writing the note", () => { setNote(CASES[S.p].template); toast("Clinical note generated"); }),
+  reread: () => { cur().rx.medicines = readMeds(S.p); toast("Medicines updated from note"); },
+  menu: () => { S.menu = !S.menu; },
+  report: () => { S.page = "report"; }, back: () => { S.page = "session"; },
+  print: () => toast("In the real app this opens the print window."), pdf: () => toast("In the real app this downloads the prescription on the clinic's letterhead."),
+  toggle: () => { S.imranOff = !S.imranOff; S.log.unshift(["30 Dec, 7:30 PM", "neha@sehatclinic.example", S.imranOff ? "User deactivated" : "User activated", "Dr. Imran Sheikh"]); },
+  fixMed: () => { const n = cur().note; n.prescription = n.prescription.split("\n").map(l => clashes(l).length ? AZITHRO : l).join("\n"); toast("Saved"); },
+  fixBp: () => { cur().note.objective = cur().note.objective.replace("138", "158"); toast("Saved"); },
+  tmplTry: () => changeTemplate("general_opd"), tmplBack: () => changeTemplate("mental_health_soap"),
+};
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) { if (S.menu) { S.menu = false; render(); } return; }
+  const d = b.dataset;
+  if (d.scen) return go(d.scen);
+  if (S.busy && !["gmin", "gopen", "restart"].includes(d.act)) return; // like the real app: wait for the AI to finish
+  if (d.view) { if (S.modal) return toast("Finish or close the recording window first."); S.view = d.view; if (isAdmin() && d.view === "patient" && S.imranOff) S.seen.imran = true; }
+  else if (d.nav) { if (S.modal) return; if (isAdmin() && S.view === "patient") return; S.view = "doctor"; S.page = d.nav; }
+  else if (d.open) { S.p = +d.open; S.page = "patient"; }
+  else if (d.ses) { S.p = +d.ses; S.page = "session"; S.tab = S.scen === "failed" && S.p === 2 && cur().status === "RECORDED" ? "transcript" : "note"; }
+  else if (d.tab) { S.tab = d.tab; S.menu = false; if (S.p === SCEN[S.scen].p) S.seen[d.tab] = true; }
+  else if (d.share) { S.menu = false; if (S.p === SCEN[S.scen].p) S.shared = true; toast(`Prescription ready to send by ${d.share}`); }
+  else if (d.act && ACT[d.act]) ACT[d.act]();
+  else return;
+  render();
+});
+document.addEventListener("input", (e) => {
+  const t = e.target, d = t.dataset;
+  if (d.field) cur().note[d.field] = t.value;
+  else if (d.med) { cur().rx.medicines[+d.med].name = t.value; $("clash").innerHTML = clashBox(rxClash()); $("paper").innerHTML = rxPaper(); }
+  else if (t.id === "wrong") { cur().rx.whatsWrong = t.value; $("paper").innerHTML = rxPaper(); }
+  else return;
+  renderGuide(guide()); requestAnimationFrame(drawPointers);
+});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "consent") { S.consent = e.target.checked; render(); }
+  if (e.target.id === "tmpl") { changeTemplate(e.target.value); render(); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (S.modal === "consent" || S.menu)) { S.modal = null; S.menu = false; render(); } });
+function toast(msg) { document.querySelector(".toast")?.remove(); const el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); el.textContent = msg; document.body.appendChild(el); setTimeout(() => el.remove(), 3200); }
+
+/* ---------- Pointers: curved arrow from each bubble to what it talks about ---------- */
+function drawPointers() {
+  const boxes = [$("guide"), ...$("gextra").children], hint = $("scrollhint");
+  let out = "", hidden = null; hint.hidden = true;
+  if (!$("guide").classList.contains("min")) guide().t.forEach(({ sel }, i) => {
+    let el = document.querySelector(sel); if (el?.type === "checkbox") el = el.closest("label") || el; // ring the whole row
+    if (!el || !boxes[i]) return;
+    const g = boxes[i].getBoundingClientRect(); let t = el.getBoundingClientRect(), ring = true;
+    const box = el.closest(".modal, .feed")?.getBoundingClientRect(), mid = t.top + t.height / 2;
+    if (box && (mid > box.bottom - 8 || mid < box.top + 8)) { // scrolled out of view: point at a scroll button instead
+      if (hidden) return; hidden = el; ring = false; const down = mid > box.top + 8;
+      hint.textContent = down ? "↓ Scroll down" : "↑ Scroll up"; hint.hidden = false;
+      hint.style.left = (box.left + (box.width - (innerWidth > 760 ? 300 : 0)) / 2) + "px"; hint.style.top = (down ? box.bottom - 42 : box.top + 8) + "px";
+      hint.onclick = () => hidden.scrollIntoView({ block: "center", behavior: "smooth" }); t = hint.getBoundingClientRect();
+    }
+    if (!t.width || t.bottom < 0 || t.top > innerHeight) return;
+    const tcx = t.left + t.width / 2, tcy = t.top + t.height / 2, clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+    let sx, sy, ex, ey;
+    if (tcx > g.right || tcx < g.left) { sx = tcx > g.right ? g.right : g.left; sy = clamp(tcy, g.top + 24, g.bottom - 24); }
+    else { sx = clamp(tcx, g.left + 24, g.right - 24); sy = tcy < g.top ? g.top : g.bottom; }
+    if (t.left > sx + 30) { ex = t.left - 10; ey = tcy; } else if (t.right < sx - 30) { ex = t.right + 10; ey = tcy; }
+    else { ex = tcx; ey = t.bottom < sy ? t.bottom + 10 : t.top - 10; }
+    const dx = ex - sx, dy = ey - sy, len = Math.hypot(dx, dy) || 1, bend = Math.min(120, len * .3);
+    out += `<path class="arrow" d="M${sx} ${sy} Q${(sx + ex) / 2 - dy / len * bend} ${(sy + ey) / 2 + dx / len * bend} ${ex} ${ey}" marker-end="url(#ah)"/>`;
+    if (ring) out += `<rect class="ring" x="${t.left - 4}" y="${t.top - 4}" width="${t.width + 8}" height="${t.height + 8}" rx="8"/>`;
+  });
+  $("pgroup").innerHTML = out;
+}
+addEventListener("resize", drawPointers);
+addEventListener("scroll", () => requestAnimationFrame(drawPointers), true);
+
+// Direct links: #mistake opens scenario 2, and so on
+const fromHash = () => SCEN[location.hash.slice(1)] ? location.hash.slice(1) : "visit";
+function go(id) { S = fresh(id); lastKey = null; if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id); render(); }
+addEventListener("hashchange", () => { if (fromHash() !== S.scen) go(fromHash()); });
+if (matchMedia("(max-width: 760px)").matches) $("guide").classList.add("min");
+S = fresh(fromHash()); render();
+</script>
+</body>
+</html>

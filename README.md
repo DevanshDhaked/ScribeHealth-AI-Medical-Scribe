@@ -1,5 +1,7 @@
 # ScribeHealth AI
 
+**[Try the interactive tutorial](https://devanshdhaked.github.io/ScribeHealth-AI-Medical-Scribe/)**: five short scenarios in the browser, no sign-up or keys needed. The patients are made up and the AI answers are scripted. Source: [`tutorial/index.html`](tutorial/index.html).
+
 An AI-powered medical scribe system that automates clinical documentation from doctor-patient consultations. Records audio, transcribes speech, extracts medical entities, generates structured SOAP notes, and manages the full review-approval workflow.
 
 ---
