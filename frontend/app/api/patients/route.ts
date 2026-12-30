@@ -1,72 +1,76 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
-import type { ChronicCondition, Allergy, EmergencyContact, InsuranceDetails } from "@/lib/mock-store"
+import { PatientProfileBuilder, PatientProfileError } from "@/lib/patient-profile-builder"
 
 export const runtime = "nodejs"
 
+export async function GET() {
+  const session = await activeSession()
+  const email = session?.user?.email
+  if (!email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
+  const { data, error } = await createServiceClient()
+    .from("patients")
+    .select("*")
+    .eq("doctor_email", email)
+    .order("created_at", { ascending: false })
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  return NextResponse.json({ patients: data ?? [] })
+}
+
 export async function POST(req: NextRequest) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  const session = await activeSession()
+  const email = session?.user?.email
+  if (!email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-  const doctorEmail = session.user?.email
-  const orgId       = session.user?.organizationId
-  if (!doctorEmail) return NextResponse.json({ error: "No email in session" }, { status: 400 })
-
-  const body = await req.json() as {
-    name: string
-    age: number
-    gender: string
-    email?: string
-    phone?: string
-    chronicConditions?: ChronicCondition[]
-    allergies?: Allergy[]
-    emergencyContact?: EmergencyContact
-    insuranceDetails?: InsuranceDetails
+  const body = await req.json()
+  let row: Record<string, unknown>
+  try {
+    row = new PatientProfileBuilder()
+      .withIdentity(body.name, body.age, body.gender)
+      .withContact(body.email, body.phone)
+      .withChronicConditions(body.chronicConditions)
+      .withAllergies(body.allergies)
+      .withEmergencyContact(body.emergencyContact)
+      .withInsurance(body.insuranceDetails)
+      .build()
+  } catch (err) {
+    if (err instanceof PatientProfileError) return NextResponse.json({ error: err.message }, { status: 400 })
+    throw err
   }
 
-  if (!body.name || !body.age || !body.gender) {
-    return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
-  }
-
-  const id       = Math.random().toString(36).substring(7)
-  const supabase = createServiceClient()
-  const { error } = await supabase.from("patients").insert({
+  const id = crypto.randomUUID()
+  const { error } = await createServiceClient().from("patients").insert({
+    ...row,
     id,
-    doctor_email:       doctorEmail,
-    organization_id:    orgId ?? null,
-    name:               body.name,
-    age:                body.age,
-    gender:             body.gender,
-    email:              body.email              ?? null,
-    phone:              body.phone              ?? null,
-    chronic_conditions: body.chronicConditions  ?? null,
-    allergies:          body.allergies           ?? null,
-    emergency_contact:  body.emergencyContact    ?? null,
-    insurance_details:  body.insuranceDetails    ?? null,
+    doctor_email:    email,
+    organization_id: session.user.organizationId ?? null,
   })
-
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ id })
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-
-  const email = session.user?.email
-  if (!email) return NextResponse.json({ error: "No email in session" }, { status: 400 })
+  const session = await activeSession()
+  const email = session?.user?.email
+  if (!email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const { id } = await req.json() as { id: string }
   if (!id) return NextResponse.json({ error: "Missing patient id" }, { status: 400 })
 
   const supabase = createServiceClient()
-  const { error } = await supabase
-    .from("patients")
-    .delete()
-    .eq("id", id)
-    .eq("doctor_email", email)
+  // Sessions go with the patient (on delete cascade), so their recordings must go too.
+  const { data: sessions } = await supabase
+    .from("sessions").select("id").eq("patient_id", id).eq("doctor_email", email)
 
+  const { data, error } = await supabase
+    .from("patients").delete().eq("id", id).eq("doctor_email", email).select("id")
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  if (!data?.length) return NextResponse.json({ error: "Patient not found" }, { status: 404 })
+
+  if (sessions?.length) {
+    await supabase.storage.from("sessions").remove(sessions.map(s => `${email}/${s.id}.webm`))
+  }
   return NextResponse.json({ ok: true })
 }

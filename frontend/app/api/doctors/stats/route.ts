@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
 
 export const runtime = "nodejs"
 
 export async function GET(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session || session.user?.role !== "ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }

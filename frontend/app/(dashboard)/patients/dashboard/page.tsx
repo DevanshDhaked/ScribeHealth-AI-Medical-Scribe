@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { format } from "date-fns"
+import { chiefComplaint } from "@/lib/note-templates"
 import { PageHeader } from "@/components/page-header"
 import { AdminMetricsPanel } from "@/components/features/dashboard/admin-metrics-panel"
 import { useUserRole } from "@/hooks/use-user-role"
@@ -34,8 +35,8 @@ export default function DashboardPage() {
 
   React.useEffect(() => {
     setMounted(true)
-    fetchPatients()
-    fetchAllSessions()
+    fetchPatients().catch(() => {})
+    fetchAllSessions().catch(() => {})
   }, [fetchPatients, fetchAllSessions])
 
   const thisWeekCount = React.useMemo(() => {
@@ -51,8 +52,8 @@ export default function DashboardPage() {
         const patient = patients.find(p => p.id === s.patientId)
         const createdAt = new Date(s.createdAt)
         const sessionLabel = `${patient?.name.replace(/\s+/g, "") || "Unknown"}_${format(createdAt, "ddMMMyyyy_hhmma").replace(" ", "").toUpperCase()}`
-        const chiefComplaint = s.soap?.s ? s.soap.s.split("\n")[0].trim() : null
-        return { ...s, sessionLabel, patientName: patient?.name ?? "Unknown", chiefComplaint }
+        
+        return { ...s, sessionLabel, patientName: patient?.name ?? "Unknown", chiefComplaint: chiefComplaint(s.soap) }
       })
   }, [sessions, patients])
 
@@ -191,7 +192,7 @@ export default function DashboardPage() {
                         : "text-amber-600 border-amber-500/30"
                     )}
                   >
-                    {s.status}
+                    {s.status.replace("_", " ")}
                   </Badge>
                   <ArrowRight className="size-4 text-muted-foreground/40 group-hover:text-primary transition-colors" />
                 </div>

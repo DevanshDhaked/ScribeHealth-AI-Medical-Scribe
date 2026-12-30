@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
 
 export const runtime = "nodejs"
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (session?.user?.role !== "ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
   const orgId = session.user.organizationId
-  const code = Math.random().toString(36).substring(2, 10).toUpperCase()
+  const code = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()
 
   const supabase = createServiceClient()
   const { data, error } = await supabase
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (session?.user?.role !== "ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }

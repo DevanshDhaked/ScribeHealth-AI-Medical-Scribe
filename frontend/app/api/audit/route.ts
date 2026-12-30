@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
 
 export const runtime = "nodejs"
 
 export async function GET(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (session?.user?.role !== "ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
   const orgId = session.user?.organizationId
+  if (!orgId) return NextResponse.json({ logs: [] }) // never fall through to every clinic's logs
   const { searchParams } = new URL(req.url)
   const limit  = Math.min(Number(searchParams.get("limit")  ?? 100), 5000)
   const offset = Number(searchParams.get("offset") ?? 0)
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const email = session.user?.email

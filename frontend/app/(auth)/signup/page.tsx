@@ -11,7 +11,7 @@ export default function SignupPage() {
           <div className="flex size-8 items-center justify-center rounded-full bg-primary">
             <Stethoscope className="size-4 text-white" />
           </div>
-          <span className="text-lg font-semibold text-foreground tracking-tight">acribe health</span>
+          <span className="text-lg font-semibold text-foreground tracking-tight">ScribeHealth</span>
         </div>
         <SignupForm />
       </div>

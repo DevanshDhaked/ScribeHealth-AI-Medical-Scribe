@@ -23,68 +23,7 @@ import {
 import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 import { cn } from "@/lib/utils"
-
-// ── Template definitions ─────────────────────────────────────────────────────
-
-export const TEMPLATE_LABELS: Record<string, string> = {
-  general_opd:        "General OPD",
-  mental_health_soap: "Mental Health (SOAP)",
-  physiotherapy:      "Physiotherapy",
-  pediatric:          "Pediatric",
-  cardiology:         "Cardiology",
-  surgical_followup:  "Surgical Follow-up",
-}
-
-const TEMPLATE_FIELDS: Record<string, Array<{ key: string; label: string }>> = {
-  general_opd: [
-    { key: "subjective",   label: "Subjective" },
-    { key: "objective",    label: "Objective" },
-    { key: "assessment",   label: "Assessment" },
-    { key: "diagnosis",    label: "Diagnosis" },
-    { key: "prescription", label: "Prescription" },
-    { key: "advice",       label: "Advice" },
-    { key: "follow_up",    label: "Follow-up" },
-  ],
-  mental_health_soap: [
-    { key: "subjective",        label: "Subjective" },
-    { key: "objective",         label: "Objective" },
-    { key: "assessment",        label: "Assessment" },
-    { key: "plan",              label: "Plan" },
-    { key: "safety_assessment", label: "Safety Assessment" },
-  ],
-  physiotherapy: [
-    { key: "subjective",            label: "Subjective" },
-    { key: "objective",             label: "Objective" },
-    { key: "assessment",            label: "Assessment" },
-    { key: "treatment",             label: "Treatment" },
-    { key: "home_exercise_program", label: "Home Exercise Program" },
-    { key: "plan",                  label: "Plan" },
-  ],
-  pediatric: [
-    { key: "subjective",         label: "Subjective" },
-    { key: "objective",          label: "Objective" },
-    { key: "assessment",         label: "Assessment" },
-    { key: "plan",               label: "Plan" },
-    { key: "parent_instructions",label: "Parent Instructions" },
-    { key: "follow_up",          label: "Follow-up" },
-  ],
-  cardiology: [
-    { key: "subjective",  label: "Subjective" },
-    { key: "objective",   label: "Objective" },
-    { key: "assessment",  label: "Assessment" },
-    { key: "plan",        label: "Plan" },
-    { key: "medications", label: "Medications" },
-    { key: "follow_up",   label: "Follow-up" },
-  ],
-  surgical_followup: [
-    { key: "wound_assessment", label: "Wound Assessment" },
-    { key: "subjective",       label: "Subjective" },
-    { key: "objective",        label: "Objective" },
-    { key: "assessment",       label: "Assessment" },
-    { key: "plan",             label: "Plan" },
-    { key: "next_review",      label: "Next Review" },
-  ],
-}
+import { TEMPLATE_FIELDS, TEMPLATE_LABELS, inferTemplate, normaliseNote } from "@/lib/note-templates"
 
 // ── NoteEditor ────────────────────────────────────────────────────────────────
 
@@ -114,52 +53,84 @@ function NoteEditor({ session, initialNote, template: initialTemplate }: NoteEdi
   const isUnderReview = session.status === "UNDER_REVIEW" || session.status === "COMPLETED"
   const isRejected    = session.status === "REJECTED"
 
+  // Edits wait 800ms before saving. `pending` holds what is typed but not yet saved,
+  // with the text each field had before, so history shows one real change per edit.
+  const pending = React.useRef<Record<string, string>>({})
+  const noteRef = React.useRef(note)
+  noteRef.current = note
+
+  const flushEdits = React.useCallback(async () => {
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null }
+    const changed = Object.entries(pending.current).filter(([key, before]) => before !== (noteRef.current[key] ?? ""))
+    pending.current = {}
+    if (!changed.length) return
+    const current   = useScribeStore.getState().sessions.find(s => s.id === session.id)
+    const timestamp = new Date().toISOString()
+    try {
+      await updateSession(session.id, {
+        soap:  noteRef.current,
+        edits: [
+          ...(current?.edits ?? []),
+          ...changed.map(([field, oldValue]) => ({ field, oldValue, newValue: noteRef.current[field] ?? "", timestamp })),
+        ].slice(-20),
+      })
+    } catch (err) {
+      // put them back so the next save tries again
+      pending.current = { ...pending.current, ...Object.fromEntries(changed) }
+      throw err
+    }
+    // Field names only: clinical text belongs in the note, not in a log that admins read
+    await logAudit("note_edited", "session", session.id, { fields: changed.map(([k]) => k).join(", ") })
+  }, [session.id, updateSession])
+
+  // Save anything still waiting when the doctor leaves the page or switches tab
+  React.useEffect(() => () => { void flushEdits().catch(() => toast.error("Your last edit was not saved")) }, [flushEdits])
+
   const handleFieldChange = (key: string, value: string) => {
     if (isLocked) return
-    const oldValue = note[key] ?? ""
+    if (!(key in pending.current)) pending.current[key] = note[key] ?? ""
     setNote(prev => ({ ...prev, [key]: value }))
     setSaveState("saving")
 
     if (saveTimer.current) clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(async () => {
       try {
-        const newEdits = [
-          ...(session.edits ?? []),
-          { field: key, oldValue, newValue: value, timestamp: new Date().toISOString() },
-        ].slice(-20)
-        await updateSession(session.id, { soap: { ...note, [key]: value }, edits: newEdits })
-        await logAudit("note_edited", "session", session.id, { field: key, oldValue, newValue: value })
+        await flushEdits()
         setSaveState("saved")
         if (savedTimer.current) clearTimeout(savedTimer.current)
         savedTimer.current = setTimeout(() => setSaveState("idle"), 2000)
-      } catch {
-        toast.error("Failed to save")
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to save")
         setSaveState("idle")
       }
     }, 800)
   }
 
+  /** Ask for a new draft in the given template. The current note is replaced only if this works. */
+  const requestNote = async (forTemplate: string) => {
+    const res = await fetch("/api/generate-note", {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify({ transcript: session.transcription ?? "", template: forTemplate }),
+    })
+    const data = await res.json().catch(() => ({})) as { note?: Record<string, string>; error?: string }
+    if (!res.ok || !data.note) throw new Error(data.error ?? "Regeneration failed")
+    return data.note
+  }
+
   const handleTemplateChange = async (newTemplate: string) => {
-    if (isLocked) return
+    if (isLocked || newTemplate === template) return
     setIsRegenerating(true)
-    setTemplate(newTemplate)
     try {
-      const res = await fetch("/api/generate-note", {
-        method:  "POST",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ transcript: session.transcription ?? "" }),
-      })
-      if (!res.ok) throw new Error("Regeneration failed")
-      const { note: newNote } = await res.json() as { note: Record<string, string> }
-      setNote(newNote)
+      await flushEdits()
+      const newNote = await requestNote(newTemplate)
       await updateSession(session.id, { soap: newNote, status: "UNDER_REVIEW" })
+      setTemplate(newTemplate)
+      setNote(newNote)
+      await logAudit("note_regenerated", "session", session.id, { template: newTemplate })
       toast.success(`Note regenerated for ${TEMPLATE_LABELS[newTemplate] ?? newTemplate}`)
-    } catch {
-      // Fallback: fill placeholders
-      const generated: Record<string, string> = {}
-      ;(TEMPLATE_FIELDS[newTemplate] ?? []).forEach(f => { generated[f.key] = "" })
-      setNote(generated)
-      toast.error("Regeneration failed — fields cleared for manual entry")
+    } catch (err) {
+      toast.error(`${err instanceof Error ? err.message : "Regeneration failed"} Your current note is unchanged.`)
     } finally {
       setIsRegenerating(false)
     }
@@ -169,8 +140,8 @@ function NoteEditor({ session, initialNote, template: initialTemplate }: NoteEdi
   const handleApprove = async () => {
     setIsApproving(true)
     try {
-      await updateSession(session.id, { soap: note })
-      await transitionSession(session.id, "APPROVED")    // UNDER_REVIEW → APPROVED
+      await flushEdits()
+      await transitionSession(session.id, "APPROVED", { soap: note })    // UNDER_REVIEW → APPROVED, in one step
       await logAudit("note_approved", "session", session.id)
       if (userEmail) {
         const { subject, body } = noteApprovedTemplate(patientName, session.id)
@@ -189,6 +160,7 @@ function NoteEditor({ session, initialNote, template: initialTemplate }: NoteEdi
   const handleReject = async () => {
     setIsRejecting(true)
     try {
+      await flushEdits()
       await transitionSession(session.id, "REJECTED")    // UNDER_REVIEW → REJECTED
       await logAudit("note_rejected", "session", session.id)
       toast.info("Note rejected — use 'Regenerate' to create a new one")
@@ -204,13 +176,7 @@ function NoteEditor({ session, initialNote, template: initialTemplate }: NoteEdi
   const handleRegenerate = async () => {
     setIsRegenerating(true)
     try {
-      const res = await fetch("/api/generate-note", {
-        method:  "POST",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ transcript: session.transcription ?? "" }),
-      })
-      if (!res.ok) throw new Error("Regeneration failed")
-      const { note: newNote } = await res.json() as { note: Record<string, string> }
+      const newNote = await requestNote(template)
       setNote(newNote)
       await transitionSession(session.id, "UNDER_REVIEW", { soap: newNote })  // REJECTED → UNDER_REVIEW
       await logAudit("note_regenerated", "session", session.id)
@@ -349,6 +315,7 @@ function NoteEditor({ session, initialNote, template: initialTemplate }: NoteEdi
               onClick={async () => {
                 setSaveState("saving")
                 try {
+                  await flushEdits()
                   await updateSession(session.id, { soap: note, status: "UNDER_REVIEW" })
                   await logAudit("note_under_review", "session", session.id)
                   toast.success("Session note saved")
@@ -377,25 +344,21 @@ interface NoteSectionProps {
 
 export function NoteSection({ session }: NoteSectionProps) {
   const router = useRouter()
-  const { updateSession, transitionSession } = useScribeStore()
+  const { transitionSession } = useScribeStore()
   const [isGenerating, setIsGenerating] = React.useState(false)
 
-  const initialNote: Record<string, string> = session.soap
-    ? ("subjective" in session.soap
-        ? session.soap
-        : {
-            subjective: session.soap.s ?? "",
-            objective:  session.soap.o ?? "",
-            assessment: session.soap.a ?? "",
-            plan:       session.soap.p ?? "",
-            diagnosis:  session.soap.a ?? "",
-            follow_up:  session.soap.p ?? "",
-          })
-    : {}
-
-  const template     = "general_opd"
+  const initialNote = normaliseNote(session.soap)
+  const template    = inferTemplate(session.soap)
   const hasNote      = Object.values(initialNote).some(v => v?.trim())
   const hasTranscript = !!session.transcription
+
+  if (!hasNote && !hasTranscript && session.status !== "SCHEDULED" && session.audioUrl) {
+    return (
+      <p className="text-sm text-muted-foreground py-8 text-center">
+        The recording is saved but not transcribed yet. Open the Transcript tab and choose “Transcribe now”.
+      </p>
+    )
+  }
 
   if (!hasNote && !hasTranscript) {
     return (
@@ -416,8 +379,7 @@ export function NoteSection({ session }: NoteSectionProps) {
         })
         if (!res.ok) throw new Error("Generation failed")
         const { note } = await res.json() as { note: Record<string, string> }
-        await updateSession(session.id, { soap: note })
-        await transitionSession(session.id, "UNDER_REVIEW")   // TRANSCRIBED → UNDER_REVIEW
+        await transitionSession(session.id, "UNDER_REVIEW", { soap: note })   // TRANSCRIBED → UNDER_REVIEW
         await logAudit("note_generated", "session", session.id)
         toast.success("Clinical note generated")
         router.refresh()

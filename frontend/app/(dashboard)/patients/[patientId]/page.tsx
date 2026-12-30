@@ -34,11 +34,12 @@ import { Input } from "@/components/ui/input"
 import { toast } from "sonner"
 
 import { PageHeader } from "@/components/page-header"
+import { StoreGate } from "@/components/store-gate"
 
 export default function PatientDetailPage() {
   const { patientId } = useParams()
   const router = useRouter()
-  const { getPatient, getSessions, fetchSessions, deleteSession, updatePatientProfile } = useScribeStore()
+  const { patients, sessions: allSessions, userEmail, fetchSessions, deleteSession, updatePatientProfile } = useScribeStore()
 
   const [mounted,              setMounted]          = React.useState(false)
   const [isRecordingModalOpen, setIsRecordingModalOpen] = React.useState(false)
@@ -50,11 +51,11 @@ export default function PatientDetailPage() {
 
   React.useEffect(() => {
     setMounted(true)
-    fetchSessions(patientId as string)
-  }, [patientId, fetchSessions])
+    if (userEmail) fetchSessions(patientId as string).catch(() => {})
+  }, [patientId, userEmail, fetchSessions])
 
-  const patient  = React.useMemo(() => mounted ? getPatient(patientId as string)        : null, [patientId, getPatient,  mounted])
-  const sessions = React.useMemo(() => mounted ? getSessions(patientId as string)       : [],   [patientId, getSessions, mounted])
+  const patient  = patients.find(p => p.id === patientId)
+  const sessions = React.useMemo(() => allSessions.filter(s => s.patientId === patientId), [allSessions, patientId])
 
   const filtered = React.useMemo(() =>
     sessions.filter(s =>
@@ -62,7 +63,7 @@ export default function PatientDetailPage() {
       s.status.toLowerCase().includes(searchQuery.toLowerCase())
     ), [sessions, searchQuery])
 
-  if (!mounted || !patient) return null
+  if (!mounted || !patient) return <StoreGate what="Patient" />
 
   async function handleConfirm() {
     setIsDeleting(true)
@@ -72,7 +73,7 @@ export default function PatientDetailPage() {
         router.push("/patients")
         toast.success("Patient deleted.")
       } else {
-        await deleteSession(confirmConfig.id)
+        await deleteSession(confirmConfig.id, true)
         toast.success("Session deleted.")
       }
     } catch {
@@ -126,7 +127,7 @@ export default function PatientDetailPage() {
             <p className="text-sm text-muted-foreground">
               {confirmConfig.type === "patient"
                 ? "This will permanently delete the patient and all their sessions. This cannot be undone."
-                : "This will permanently delete this session. This cannot be undone."}
+                : "This will permanently delete this session and its recording. This cannot be undone."}
             </p>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -225,7 +226,8 @@ export default function PatientDetailPage() {
               ) : (
                 filtered.map(session => {
                   const idx         = sessions.length - sessions.findIndex(s => s.id === session.id)
-                  const isProcessing = session.status === "PROCESSING" || !session.transcription
+                  const isProcessing = session.status === "PROCESSING"
+                  const isUnfinished = session.status === "SCHEDULED" || session.status === "IN_PROGRESS"
                   return (
                     <TableRow
                       key={session.id}
@@ -269,7 +271,9 @@ export default function PatientDetailPage() {
                             ? "Recorded"
                             : isProcessing
                             ? "Processing"
-                            : "Scheduled"}
+                            : isUnfinished
+                            ? "Not finished"
+                            : session.status}
                         </Badge>
                       </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground hidden sm:table-cell">

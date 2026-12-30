@@ -116,6 +116,9 @@ alter table patients   add column if not exists organization_id    text referenc
 alter table sessions   add column if not exists organization_id    text references organizations(id) on delete set null;
 alter table audit_logs add column if not exists organization_id    text references organizations(id) on delete set null;
 -- Patient Profile Builder columns (Task 8 — safe to run on live data, all nullable):
+-- Session length and the moment the patient agreed to be recorded:
+alter table sessions   add column if not exists duration_seconds     integer;
+alter table sessions   add column if not exists consent_confirmed_at timestamptz;
 alter table patients   add column if not exists chronic_conditions jsonb;
 alter table patients   add column if not exists allergies          jsonb;
 alter table patients   add column if not exists emergency_contact  jsonb;
@@ -144,24 +147,25 @@ create index if not exists idx_audit_logs_created_at               on audit_logs
 create index if not exists idx_audit_logs_organization_id          on audit_logs(organization_id);
 
 -- ─────────────────────────────────────────────────────────────────
--- Row Level Security
--- The service-role key (used in server-side API routes) bypasses
--- RLS entirely. The anon key (used in client components) is
--- restricted to the policies below.
+-- Row Level Security: the browser gets nothing.
+-- All reads and writes go through the Next.js API routes, which check who is signed in
+-- and then use the service-role key. RLS is on with no policies, so the public key that
+-- ships in the browser cannot read or change any row. Do NOT disable RLS to "fix" access.
 -- ─────────────────────────────────────────────────────────────────
 alter table organizations          enable row level security;
+alter table profiles               enable row level security;
+alter table invites                enable row level security;
 alter table patients               enable row level security;
 alter table sessions               enable row level security;
 alter table prescription_templates enable row level security;
 alter table audit_logs             enable row level security;
 
--- Drop old policies to ensure idempotency
+-- Remove every policy an earlier version of this file created
 drop policy if exists "allow_all" on organizations;
 drop policy if exists "allow_all" on patients;
 drop policy if exists "allow_all" on sessions;
 drop policy if exists "allow_all" on prescription_templates;
 drop policy if exists "allow_all" on audit_logs;
-
 drop policy if exists "orgs_read" on organizations;
 drop policy if exists "profiles_read_own" on profiles;
 drop policy if exists "invites_read_org" on invites;
@@ -173,50 +177,21 @@ drop policy if exists "templates_doctor_owns" on prescription_templates;
 drop policy if exists "audit_insert" on audit_logs;
 drop policy if exists "audit_read_own" on audit_logs;
 
--- Row Level Security
-alter table organizations          enable row level security;
-alter table profiles               enable row level security;
-alter table invites                enable row level security;
-alter table patients               enable row level security;
-alter table sessions               enable row level security;
-alter table prescription_templates enable row level security;
-alter table audit_logs             enable row level security;
+-- Audit log rows cannot be edited or deleted, not even by the service-role key.
+create or replace function audit_logs_append_only() returns trigger language plpgsql as $$
+begin
+  -- organizations are deleted only when sign-up is rolled back; that clears organization_id
+  if tg_op = 'UPDATE' and to_jsonb(new) - 'organization_id' = to_jsonb(old) - 'organization_id' then
+    return new;
+  end if;
+  raise exception 'audit_logs is append-only';
+end $$;
+drop trigger if exists audit_logs_append_only on audit_logs;
+create trigger audit_logs_append_only before update or delete on audit_logs
+  for each row execute function audit_logs_append_only();
 
--- Policies
-create policy "orgs_read" on organizations for select to anon using (is_active = true);
-
-create policy "profiles_read_own" on profiles
-  for select to anon
-  using (email = current_setting('app.current_user_email', true) or organization_id = current_setting('app.current_org_id', true));
-
-create policy "invites_read_org" on invites
-  for select to anon
-  using (organization_id = current_setting('app.current_org_id', true));
-
-create policy "invites_insert_anon" on invites for insert to anon with check (true);
-create policy "invites_update_anon" on invites for update to anon using (true) with check (true);
-
-create policy "patients_doctor_owns" on patients
-  for all to anon
-  using (doctor_email = current_setting('app.current_user_email', true) or organization_id = current_setting('app.current_org_id', true))
-  with check (doctor_email = current_setting('app.current_user_email', true));
-
-create policy "sessions_doctor_owns" on sessions
-  for all to anon
-  using (doctor_email = current_setting('app.current_user_email', true) or organization_id = current_setting('app.current_org_id', true))
-  with check (doctor_email = current_setting('app.current_user_email', true));
-
-create policy "templates_doctor_owns" on prescription_templates
-  for all to anon
-  using (doctor_email = current_setting('app.current_user_email', true))
-  with check (doctor_email = current_setting('app.current_user_email', true));
-
-create policy "audit_insert" on audit_logs for insert to anon with check (true);
-create policy "audit_read_own" on audit_logs
-  for select to anon
-  using (organization_id = current_setting('app.current_org_id', true));
-
--- Enable Realtime
-alter publication supabase_realtime add table audit_logs;
-alter publication supabase_realtime add table profiles;
-alter publication supabase_realtime add table sessions;
+-- Storage: recordings are private (served through short-lived links); letterheads are public images.
+insert into storage.buckets (id, name, public) values ('sessions', 'sessions', false)
+  on conflict (id) do update set public = false;
+insert into storage.buckets (id, name, public) values ('prescription-templates', 'prescription-templates', true)
+  on conflict (id) do nothing;

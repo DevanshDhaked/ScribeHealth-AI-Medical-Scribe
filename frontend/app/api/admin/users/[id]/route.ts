@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
 import { logAuditServer } from "@/lib/audit-server"
 
@@ -10,12 +10,18 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const session = await auth()
+  const session = await activeSession()
   if (session?.user?.role !== "ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
+  const orgId = session.user.organizationId
+  if (!orgId) return NextResponse.json({ error: "No organization" }, { status: 400 })
+
   const { active, role } = await req.json()
+  if (role !== undefined && role !== "ADMIN" && role !== "DOCTOR") {
+    return NextResponse.json({ error: "Invalid role" }, { status: 400 })
+  }
 
   const supabase = createServiceClient()
   const updates: Record<string, any> = {}
@@ -31,6 +37,7 @@ export async function PATCH(
     .from("profiles")
     .update(updates)
     .eq("email", userEmail)
+    .eq("organization_id", orgId) // an admin may only manage their own clinic
     .select()
 
   if (error) {

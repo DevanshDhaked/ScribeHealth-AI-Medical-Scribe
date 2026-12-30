@@ -57,7 +57,7 @@ export function RecordingModal({
   patientName,
   onSessionReady,
 }: RecordingModalProps) {
-  const { addSession, transitionSession, userEmail } = useScribeStore()
+  const { addSession, transitionSession, fetchSessions, userEmail } = useScribeStore()
 
   const [step, setStep]                   = React.useState<Step>("consent")
   const [consented, setConsented]         = React.useState(false)
@@ -70,6 +70,9 @@ export function RecordingModal({
   const streamRef        = React.useRef<MediaStream | null>(null)
   const timerRef         = React.useRef<ReturnType<typeof setInterval> | null>(null)
   const sessionIdRef     = React.useRef<string | null>(null)
+  const elapsedRef       = React.useRef(0)
+  const cancelledRef     = React.useRef(false)
+  const [starting, setStarting] = React.useState<false | "mic" | "session">(false)
 
   React.useEffect(() => {
     if (isOpen) {
@@ -79,12 +82,21 @@ export function RecordingModal({
       setPaused(false)
       chunksRef.current   = []
       sessionIdRef.current = null
+      elapsedRef.current   = 0
     }
   }, [isOpen])
 
+  // Closing the tab mid-consultation would lose the recording
+  React.useEffect(() => {
+    if (!isOpen || step === "consent") return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [isOpen, step])
+
   const startTimer = React.useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current)
-    timerRef.current = setInterval(() => setElapsed(e => e + 1), 1000)
+    timerRef.current = setInterval(() => setElapsed(++elapsedRef.current), 1000)
   }, [])
 
   const stopTimer = React.useCallback(() => {
@@ -92,6 +104,8 @@ export function RecordingModal({
   }, [])
 
   const handleClose = () => {
+    if (starting === "session") return
+    cancelledRef.current = true
     streamRef.current?.getTracks().forEach(t => t.stop())
     stopTimer()
     onClose()
@@ -99,24 +113,36 @@ export function RecordingModal({
 
   // ── Consent → create session (SCHEDULED) → start mic → IN_PROGRESS ────────
   const handleConsentConfirmed = async () => {
+    if (starting) return // a double click must not create two sessions
+    cancelledRef.current = false
+    setStarting("mic")
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
       toast.error("Microphone access denied. Please allow microphone access and try again.")
+      setStarting(false)
       return
     }
+    // Closed while the browser was asking for permission: never record behind a closed window
+    if (cancelledRef.current) {
+      stream.getTracks().forEach(t => t.stop())
+      setStarting(false)
+      return
+    }
+    setStarting("session")
     streamRef.current = stream
 
     // Create session in SCHEDULED state, then immediately transition to IN_PROGRESS
     try {
-      const id = await addSession(patientId)           // SCHEDULED
+      const id = await addSession(patientId, new Date().toISOString()) // SCHEDULED, consent time saved
       await transitionSession(id, "IN_PROGRESS")       // SCHEDULED → IN_PROGRESS
       sessionIdRef.current = id
       await logAudit("session_created", "session", id, { patientId })
     } catch (err) {
       stream.getTracks().forEach(t => t.stop())
       toast.error(err instanceof Error ? err.message : "Failed to create session")
+      setStarting(false)
       return
     }
 
@@ -130,6 +156,7 @@ export function RecordingModal({
 
     mediaRecorderRef.current = recorder
     setStep("recording")
+    setStarting(false)
     startTimer()
   }
 
@@ -158,15 +185,14 @@ export function RecordingModal({
     stopTimer()
     setPaused(false)
 
-    recorder.stop()
+    await new Promise<void>(resolve => { recorder.onstop = () => resolve(); recorder.stop() })
     streamRef.current?.getTracks().forEach(t => t.stop())
-    await new Promise<void>(resolve => { recorder.onstop = () => resolve() })
 
     const audioBlob = new Blob(chunksRef.current, { type: "audio/webm" })
 
     // IN_PROGRESS → RECORDED
     try {
-      await transitionSession(sessionId, "RECORDED")
+      await transitionSession(sessionId, "RECORDED", { durationSeconds: elapsedRef.current })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to advance session state")
       setStep("consent")
@@ -176,7 +202,6 @@ export function RecordingModal({
     // Transcribe with retry (FR-04)
     setProcessing("Transcribing audio…")
     let transcript = ""
-    let audioUrl: string | undefined
     try {
       const transcribeData = await withRetry(async () => {
         const fd = new FormData()
@@ -184,16 +209,17 @@ export function RecordingModal({
         fd.append("sessionId", sessionId)
         const res = await fetch("/api/transcribe", { method: "POST", body: fd })
         if (!res.ok) throw new Error((await res.json()).error ?? "Transcription failed")
-        return res.json() as Promise<{ transcript: string; audioUrl?: string }>
+        return res.json() as Promise<{ transcript: string; audioSaved: boolean }>
       }, 3)
 
-      transcript = transcribeData.transcript
-      audioUrl   = transcribeData.audioUrl
+      transcript = transcribeData.transcript.trim()
+      if (!transcribeData.audioSaved) toast.warning("The recording could not be saved. The transcript is not affected.")
+      if (!transcript) throw new Error("No speech was heard in the recording. Check the microphone and try again.")
 
       // RECORDED → TRANSCRIBED
       await transitionSession(sessionId, "TRANSCRIBED", {
         transcription: transcript,
-        ...(audioUrl ? { audioUrl } : {}),
+        ...(transcribeData.audioSaved ? { audioUrl: `/api/sessions/${sessionId}/audio` } : {}),
       })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Transcription failed after 3 attempts")
@@ -201,6 +227,7 @@ export function RecordingModal({
         const { subject, body } = transcriptionFailedTemplate(patientName, sessionId)
         void sendSystemNotification(userEmail, subject, body, `transcription_failed:${sessionId}`)
       }
+      await fetchSessions(patientId).catch(() => {}) // picks up the saved recording, so it can be retried
       onSessionReady(sessionId)
       return
     }
@@ -232,10 +259,11 @@ export function RecordingModal({
 
     if (note) {
       // TRANSCRIBED → UNDER_REVIEW
-      await transitionSession(sessionId, "UNDER_REVIEW", {
-        soap:      note,
-        entities:  entities ?? undefined,
-      })
+      try {
+        await transitionSession(sessionId, "UNDER_REVIEW", { soap: note, entities: entities ?? undefined })
+      } catch {
+        toast.error("The note could not be saved. The transcript is safe: generate the note again from the session page.")
+      }
       // No notification here — doctor is already viewing the session
     } else {
       // Note failed — stays TRANSCRIBED; doctor can generate from session page
@@ -243,11 +271,12 @@ export function RecordingModal({
     }
 
     onSessionReady(sessionId)
-  }, [patientId, addSession, transitionSession, onSessionReady, stopTimer])
+  }, [patientId, patientName, userEmail, transitionSession, fetchSessions, onSessionReady, stopTimer])
 
   return (
-    <Dialog open={isOpen} onOpenChange={open => !open && handleClose()}>
-      <DialogContent className="sm:max-w-md p-0 overflow-hidden">
+    <Dialog open={isOpen} onOpenChange={open => !open && step === "consent" && handleClose()}>
+      {/* While recording, a stray click or Escape must not throw the consultation away */}
+      <DialogContent className="sm:max-w-md p-0 overflow-hidden" showCloseButton={step === "consent"}>
         <DialogHeader className="p-0 h-0 overflow-hidden">
           <DialogTitle>New session</DialogTitle>
           <DialogDescription>Record and transcribe a patient consultation.</DialogDescription>
@@ -272,7 +301,7 @@ export function RecordingModal({
                 {[
                   "This session will be recorded",
                   "Audio is used only to generate clinical notes",
-                  "Recording is processed securely and not shared with third parties",
+                  "Audio and text are sent to outside AI services to be transcribed and written up",
                   "Patient can request deletion of their recording at any time",
                 ].map(item => (
                   <li key={item} className="flex items-start gap-2 text-sm text-muted-foreground">
@@ -295,7 +324,7 @@ export function RecordingModal({
               </Label>
             </div>
 
-            <Button className="w-full" size="lg" disabled={!consented} onClick={handleConsentConfirmed}>
+            <Button className="w-full" size="lg" disabled={!consented || !!starting} onClick={handleConsentConfirmed}>
               Start recording
             </Button>
           </div>

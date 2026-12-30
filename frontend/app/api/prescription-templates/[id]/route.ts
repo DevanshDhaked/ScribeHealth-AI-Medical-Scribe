@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
 
 export const runtime = "nodejs"
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const doctorEmail = session.user?.email
@@ -37,7 +37,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const doctorEmail = session.user?.email

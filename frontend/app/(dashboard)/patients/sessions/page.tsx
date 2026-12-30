@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useScribeStore } from "@/lib/mock-store"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Card, CardContent } from "@/components/ui/card"
 import { Plus, FileText, Clock, ArrowRight } from "lucide-react"
 import Link from "next/link"
@@ -11,18 +12,28 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { format } from "date-fns"
 
+import { TEMPLATE_LABELS, chiefComplaint, formatDuration, inferTemplate } from "@/lib/note-templates"
 import { PageHeader } from "@/components/page-header"
 
 export default function SessionsPage() {
   const router = useRouter()
   const { sessions, patients } = useScribeStore()
   const [mounted, setMounted] = React.useState(false)
+  const [query, setQuery] = React.useState("")
 
   React.useEffect(() => { setMounted(true) }, [])
 
   const sortedSessions = React.useMemo(() => {
-    return [...sessions].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-  }, [sessions])
+    const q = query.trim().toLowerCase()
+    return sessions
+      .filter(s => !q || [
+        patients.find(p => p.id === s.patientId)?.name ?? "",
+        chiefComplaint(s.soap),
+        s.soap ? TEMPLATE_LABELS[inferTemplate(s.soap)] : "",
+        s.status.replace("_", " "),
+      ].some(text => text.toLowerCase().includes(q)))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  }, [sessions, patients, query])
 
   if (!mounted) return null
 
@@ -38,6 +49,17 @@ export default function SessionsPage() {
           New session
         </Button>
       </div>
+
+      {sessions.length > 0 && (
+        <Input
+          type="search"
+          aria-label="Search sessions"
+          placeholder="Search by patient, complaint, specialty or status"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          className="max-w-sm"
+        />
+      )}
 
       {!sessions.length ? (
         <Card className="border-border/50 shadow-sm">
@@ -58,11 +80,13 @@ export default function SessionsPage() {
       ) : (
         <Card className="border-border/50 shadow-sm overflow-hidden">
           <div className="divide-y divide-border">
+            {!sortedSessions.length && <p className="py-12 text-center text-sm text-muted-foreground">No sessions match “{query}”</p>}
             {sortedSessions.map((session) => {
               const patient = patients.find(p => p.id === session.patientId)
               const createdAt = new Date(session.createdAt)
               const sessionLabel = `${patient?.name.replace(/\s+/g, "") || "Unknown"}_${format(createdAt, "ddMMMyyyy_hhmma").replace(" ", "").toUpperCase()}`
-              const chiefComplaint = session.soap?.s ? session.soap.s.split("\n")[0].trim() : null
+              const complaint = chiefComplaint(session.soap)
+              const duration  = formatDuration(session.durationSeconds)
               
               return (
                 <div
@@ -79,32 +103,32 @@ export default function SessionsPage() {
                         {format(createdAt, "MMM d, yyyy")}
                       </span>
                     </div>
-                    {chiefComplaint && (
+                    {complaint && (
                       <p className="text-[11px] text-muted-foreground mt-1.5 truncate leading-relaxed max-w-md">
-                        {chiefComplaint}
+                        {complaint}
                       </p>
                     )}
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
                     <div className="flex flex-col items-end gap-1.5">
                       <div className="flex items-center gap-2">
-                        <Badge variant="secondary" className="text-[9px] font-black uppercase tracking-widest h-5 px-1.5 bg-muted/50 border-0">
-                          GENERAL OPD
-                        </Badge>
+                        {session.soap && (
+                          <Badge variant="secondary" className="text-[9px] font-black uppercase tracking-widest h-5 px-1.5 bg-muted/50 border-0">
+                            {TEMPLATE_LABELS[inferTemplate(session.soap)]}
+                          </Badge>
+                        )}
                         <Badge 
-                          variant={session.status === "COMPLETED" ? "default" : "outline"}
+                          variant={session.status === "APPROVED" ? "default" : "outline"}
                           className={cn(
                             "text-[9px] font-black uppercase tracking-widest h-5 px-2",
-                            session.status === "COMPLETED" ? "bg-emerald-500 text-white" : "text-amber-600 border-amber-500/30"
+                            session.status === "APPROVED" ? "bg-emerald-500 text-white" : "text-amber-600 border-amber-500/30"
                           )}
                         >
-                          {session.status.toLowerCase()}
+                          {session.status.toLowerCase().replace("_", " ")}
                         </Badge>
                       </div>
                       <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-medium">
-                        <Clock className="w-3 h-3" />
-                        <span>55s</span>
-                        <span>·</span>
+                        {duration && <><Clock className="w-3 h-3" /><span>{duration}</span><span>·</span></>}
                         <span className="hover:text-primary transition-colors">{patient?.name}</span>
                       </div>
                     </div>

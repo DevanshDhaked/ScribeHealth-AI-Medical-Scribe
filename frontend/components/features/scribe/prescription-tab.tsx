@@ -37,7 +37,16 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Patient, Session, SafeZone, useScribeStore } from "@/lib/mock-store"
 import { prescriptionSharingTemplate } from "@/lib/notifications"
+import { logAudit } from "@/lib/audit"
+import { allergyConflicts } from "@/lib/allergy-check"
+import { chiefComplaint } from "@/lib/note-templates"
 import { toast } from "sonner"
+
+/** WhatsApp links need a country code. A bare 10-digit number is taken as Indian. */
+function whatsappNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, "").replace(/^0+/, "")
+  return digits.length === 10 ? `91${digits}` : digits
+}
 
 const FREQUENCIES = [
   "Once daily",
@@ -82,9 +91,9 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
     new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" })
   )
   const [reasonForVisit, setReasonForVisit] = React.useState(
-    (session.soap?.subjective ?? session.soap?.s ?? "").split("\n")[0]
+    chiefComplaint(session.soap)
   )
-  const [whatsWrong, setWhatsWrong]   = React.useState("")
+  const [whatsWrong, setWhatsWrong]   = React.useState(session.prescription?.diagnosis ?? "")
   const [medicines, setMedicines]     = React.useState<Medicine[]>(
     session.prescription?.medicines ?? []
   )
@@ -102,6 +111,7 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
   // Auto-fill on mount via Claude Haiku
   React.useEffect(() => {
     if (autoFillRan.current) return
+    if (session.prescription) return // the doctor already saved one: never overwrite it with an AI guess
     if (!session.soap && !session.transcription) return
     autoFillRan.current = true
 
@@ -125,6 +135,9 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
       .catch(() => { /* silent — doctor fills manually */ })
       .finally(() => { setIsAutoFilling(false); setIsFillingMeds(false) })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const isApproved = session.status === "APPROVED"
+  const conflicts  = allergyConflicts(medicines, patient.allergies)
 
   const addMedicine = () =>
     setMedicines(prev => [...prev, { id: Math.random().toString(36).slice(2), name: "", dose: "", frequency: "Once daily", duration: "", timing: "After food" }])
@@ -170,16 +183,14 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
       })
 
       // 2. Log the audit event for the dashboard
-      const { logAudit } = await import("@/lib/audit")
-      await logAudit("prescription_generated", "session", session.id, { 
-        patientName, 
+      await logAudit("prescription_generated", "session", session.id, {
         medicinesCount: medicines.length,
-        isSystemSave: silent 
+        isSystemSave: silent
       })
 
       if (!silent) toast.success("Prescription saved to patient record")
     } catch (err) {
-      if (!silent) toast.error("Failed to save prescription")
+      toast.error(err instanceof Error ? err.message : "Failed to save prescription")
     }
   }
 
@@ -194,6 +205,7 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
         body:    JSON.stringify({
+          sessionId:      session.id,
           templateId:     prescriptionTemplate.id,
           patientName,
           age,
@@ -241,7 +253,7 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
           method:  "POST",
           headers: { "Content-Type": "application/json" },
           body:    JSON.stringify({
-            templateId: prescriptionTemplate.id,
+            sessionId: session.id, templateId: prescriptionTemplate.id,
             patientName, age, dateStr, reasonForVisit, whatsWrong, medicines, nextSteps,
           }),
         })
@@ -253,16 +265,6 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
           a.download = `prescription_${patientName.replace(/\s+/g, "_")}.pdf`
           a.click()
           URL.revokeObjectURL(url)
-
-          // Log audit event
-          const { logAudit } = await import("@/lib/audit")
-          await logAudit("prescription_shared", "session", session.id, { 
-            channel, patientName, patientContact: channel === "email" ? patient.email : patient.phone 
-          })
-          // Also log as generic generation if it was just downloaded
-          await logAudit("prescription_generated", "session", session.id, { 
-            patientName, source: "share_flow" 
-          })
         }
       } catch {
         // Continue to open the channel even if PDF generation fails
@@ -271,10 +273,13 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
       }
     }
 
+    await handleSaveToRecord(true)
+    await logAudit("prescription_shared", "session", session.id, { channel })
+
     if (channel === "email" && hasEmail) {
       window.open(`mailto:${encodeURIComponent(patient.email!)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, "_blank")
     } else if (channel === "whatsapp" && hasPhone) {
-      window.open(`https://wa.me/${patient.phone!.replace(/\D/g, "")}?text=${encodeURIComponent(`*${subject}*\n\n${body}`)}`, "_blank")
+      window.open(`https://wa.me/${whatsappNumber(patient.phone!)}?text=${encodeURIComponent(`*${subject}*\n\n${body}`)}`, "_blank")
     } else if (channel === "sms" && hasPhone) {
       window.open(`sms:${patient.phone}?body=${encodeURIComponent(`${subject}\n\n${body}`)}`, "_blank")
     }
@@ -296,8 +301,8 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
                 variant="outline"
                 size="sm"
                 className="gap-1.5 text-xs"
-                disabled={isSharing || !hasPatientContact}
-                title={!hasPatientContact ? "Add patient email or phone to enable sharing" : undefined}
+                disabled={isSharing || !hasPatientContact || !isApproved}
+                title={!isApproved ? "Approve the clinical note first" : !hasPatientContact ? "Add patient email or phone to enable sharing" : undefined}
               >
                 {isSharing
                   ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Preparing…</>
@@ -381,6 +386,18 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
               }
             </Button>
           </div>
+          {conflicts.length > 0 && (
+            <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
+              <AlertCircle className="w-4 h-4 text-red-700 mt-0.5 shrink-0" />
+              <div className="text-sm text-red-800">
+                {conflicts.map(({ medicine, allergy }, i) => (
+                  <p key={i}>
+                    <strong>{medicine}</strong> may clash with a recorded {allergy.severity} allergy to <strong>{allergy.substance}</strong>.
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">Only actual medicines here. Tests, scans, and advice go in &apos;What to do next&apos; below.</p>
 
           {isFillingMeds ? (
@@ -443,11 +460,17 @@ export function PrescriptionTab({ session, patient }: PrescriptionTabProps) {
           </Button>
         </div>
 
+        {!isApproved && (
+          <p className="text-xs text-muted-foreground">
+            You can prepare and save the prescription now. Download and sharing open once the clinical note is approved.
+          </p>
+        )}
+
         <div className="grid grid-cols-2 gap-3">
           <Button variant="outline" className="gap-2" onClick={() => handleSaveToRecord(false)} disabled={isGeneratingPdf || isAutoFilling}>
              Save to Record
           </Button>
-          <Button className="gap-2" onClick={handleDownloadPdf} disabled={isGeneratingPdf || isAutoFilling}>
+          <Button className="gap-2" onClick={handleDownloadPdf} disabled={isGeneratingPdf || isAutoFilling || !isApproved} title={isApproved ? undefined : "Approve the clinical note first"}>
             {isGeneratingPdf
               ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating PDF…</>
               : <><FileDown className="w-4 h-4" /> Download PDF</>

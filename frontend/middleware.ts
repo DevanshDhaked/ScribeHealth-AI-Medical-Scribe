@@ -12,6 +12,7 @@ const ADMIN_ONLY = [
 function isDoctorOnly(pathname: string): boolean {
   if (pathname.startsWith("/consultation")) return true
   if (pathname.startsWith("/patients/sessions")) return true
+  if (pathname.startsWith("/sessions/")) return true // printable report
   if (pathname.startsWith("/patients/dashboard/prescription-template")) return true
   if (pathname === "/patients") return true
   // /patients/<anything> that is NOT /patients/dashboard

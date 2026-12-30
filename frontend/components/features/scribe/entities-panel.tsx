@@ -173,7 +173,7 @@ export function EntitiesPanel({ session }: EntitiesPanelProps) {
         <p className="text-sm text-muted-foreground">
           Medical entities have not been extracted for this session.
         </p>
-        <Button onClick={handleExtract} disabled={isExtracting} className="gap-2">
+        <Button onClick={handleExtract} disabled={isExtracting || session.status === "APPROVED"} className="gap-2">
           {isExtracting
             ? <><Loader2 className="w-4 h-4 animate-spin" /> Extracting…</>
             : <><Sparkles className="w-4 h-4" /> Extract entities</>
@@ -201,7 +201,7 @@ export function EntitiesPanel({ session }: EntitiesPanelProps) {
           size="sm"
           className="gap-1.5 text-xs text-muted-foreground"
           onClick={handleExtract}
-          disabled={isExtracting}
+          disabled={isExtracting || session.status === "APPROVED"}
         >
           {isExtracting
             ? <><Loader2 className="w-3 h-3 animate-spin" /> Re-extracting…</>

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import Anthropic from "@anthropic-ai/sdk"
 import { NoteGeneratorFactory } from "@/lib/soap-note-generator"
 
@@ -13,13 +13,14 @@ function extractJson(text: string): Record<string, string> {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) return NextResponse.json({ error: "ANTHROPIC_API_KEY not configured" }, { status: 500 })
 
-  const { transcript } = await req.json() as { transcript: string }
+  // `template` is set when the doctor picked a specialty; otherwise it is detected
+  const { transcript, template } = await req.json() as { transcript: string; template?: string }
   if (!transcript?.trim()) return NextResponse.json({ error: "No transcript provided" }, { status: 400 })
 
   const client = new Anthropic({ apiKey })
@@ -27,7 +28,8 @@ export async function POST(req: NextRequest) {
   // Step 1 — Template detection + metadata extraction (Haiku, fast)
   // Uses NoteGeneratorFactory.templateNames() so the detection prompt stays
   // in sync with the registered generators automatically.
-  let templateName = "general_opd"
+  const chosen = template && NoteGeneratorFactory.templateNames().includes(template) ? template : null
+  let templateName = chosen ?? "general_opd"
   let patientName: string | null = null
   let patientAge: number | null = null
 
@@ -46,7 +48,7 @@ Respond with exactly:
     })
     const raw    = detection.content[0].type === "text" ? detection.content[0].text : ""
     const parsed = extractJson(raw)
-    if (parsed.template && NoteGeneratorFactory.templateNames().includes(parsed.template)) {
+    if (!chosen && parsed.template && NoteGeneratorFactory.templateNames().includes(parsed.template)) {
       templateName = parsed.template
     }
     patientName = (parsed.patient_name as string) || null
@@ -54,8 +56,16 @@ Respond with exactly:
   } catch { /* use defaults */ }
 
   // Step 2 — Note generation via the Template Method hierarchy
-  const generator = NoteGeneratorFactory.get(templateName)
-  const note      = await generator.generate(transcript, client)
+  let note: Record<string, string>
+  try {
+    note = await NoteGeneratorFactory.get(templateName).generate(transcript, client)
+  } catch (err) {
+    console.error("Note generation failed:", err)
+    return NextResponse.json({ error: "Note generation failed. Please try again." }, { status: 502 })
+  }
+  if (!Object.values(note).some(v => v?.trim())) {
+    return NextResponse.json({ error: "The AI returned an empty note. Please try again." }, { status: 502 })
+  }
 
   return NextResponse.json({ note, template: templateName, patientName, patientAge })
 }

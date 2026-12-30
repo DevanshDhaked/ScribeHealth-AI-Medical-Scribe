@@ -1,7 +1,6 @@
 "use client"
 
 import { create } from "zustand"
-import { createClient } from "@/utils/supabase/client"
 import { logAudit } from "@/lib/audit"
 import { assertTransition } from "@/lib/session-state-machine"
 
@@ -72,6 +71,7 @@ export interface Session {
   soap?: Record<string, string>
   transcription?: string
   audioUrl?: string
+  durationSeconds?: number
   entities?: MedicalEntities
   edits?: Array<{
     field: string
@@ -111,7 +111,20 @@ export interface PrescriptionTemplate {
   safeZone: SafeZone
 }
 
+/** Calls our own API and turns an error response into a thrown Error with its message. */
+async function api<T = unknown>(url: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error((data as { error?: string }).error ?? "Something went wrong. Please try again.")
+  return data as T
+}
+
 interface ScribeStore {
+  loaded: boolean
+  loadError: string | null
   userEmail: string | null
   setUserEmail: (email: string) => void
 
@@ -124,10 +137,10 @@ interface ScribeStore {
   deletePatient: (id: string) => Promise<void>
   fetchAllSessions: () => Promise<void>
   fetchSessions: (patientId: string) => Promise<void>
-  addSession: (patientId: string) => Promise<string>
+  addSession: (patientId: string, consentConfirmedAt: string) => Promise<string>
   updateSession: (id: string, data: Partial<Session>) => Promise<void>
   transitionSession: (id: string, status: SessionStatus, extraData?: Omit<Partial<Session>, "status">) => Promise<void>
-  deleteSession: (id: string) => Promise<void>
+  deleteSession: (id: string, deleteAudio?: boolean) => Promise<string | undefined>
 
   getPatient: (id: string) => Patient | undefined
   getSessions: (patientId: string) => Session[]
@@ -145,7 +158,9 @@ function rowToSession(row: Record<string, unknown>): Session {
     status:        row.status as Session["status"],
     soap:          row.soap as Session["soap"] ?? undefined,
     transcription: (row.transcription as string) ?? undefined,
-    audioUrl:      (row.audio_url as string) ?? undefined,
+    // the bucket is private: play it through our own route, which checks who is asking
+    audioUrl:      row.audio_url ? `/api/sessions/${row.id}/audio` : undefined,
+    durationSeconds: (row.duration_seconds as number) ?? undefined,
     entities:      row.entities as Session["entities"] ?? undefined,
     edits:         (row.edits as Session["edits"]) ?? [],
     prescription:  row.prescription as Session["prescription"] ?? undefined,
@@ -154,12 +169,18 @@ function rowToSession(row: Record<string, unknown>): Session {
 
 export const useScribeStore = create<ScribeStore>()((set, get) => ({
   userEmail: null,
+  loaded: false,
+  loadError: null,
 
   setUserEmail: (email: string) => {
-    set({ userEmail: email })
-    get().fetchPatients()
-    get().fetchAllSessions()
-    get().fetchPrescriptionTemplate()
+    // A different doctor on the same computer must never see the last one's patients
+    if (get().userEmail !== email) {
+      set({ patients: [], sessions: [], prescriptionTemplate: null, loaded: false })
+    }
+    set({ userEmail: email, loadError: null })
+    Promise.all([get().fetchPatients(), get().fetchAllSessions(), get().fetchPrescriptionTemplate()])
+      .then(() => set({ loaded: true }))
+      .catch(err => set({ loaded: true, loadError: err instanceof Error ? err.message : "Could not load your data" }))
   },
 
   patients: [],
@@ -168,19 +189,13 @@ export const useScribeStore = create<ScribeStore>()((set, get) => ({
   fetchPatients: async () => {
     const email = get().userEmail
     if (!email) return
-    const supabase = createClient()
-    const { data, error } = await supabase
-      .from("patients")
-      .select("*")
-      .eq("doctor_email", email)
-      .order("created_at", { ascending: false })
-    if (error) throw new Error(error.message)
+    const { patients } = await api<{ patients: Record<string, unknown>[] }>("/api/patients")
     set({
-      patients: (data ?? []).map(row => ({
-        id:                row.id,
-        name:              row.name,
-        age:               row.age,
-        gender:            row.gender,
+      patients: patients.map(row => ({
+        id:                row.id as string,
+        name:              row.name as string,
+        age:               row.age as number,
+        gender:            row.gender as string,
         email:             (row.email as string)             ?? undefined,
         phone:             (row.phone as string)             ?? undefined,
         chronicConditions: (row.chronic_conditions as ChronicCondition[]) ?? undefined,
@@ -192,31 +207,16 @@ export const useScribeStore = create<ScribeStore>()((set, get) => ({
   },
 
   addPatient: async (data) => {
-    const res = await fetch("/api/patients", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new Error((body as { error?: string }).error ?? "Failed to add patient")
-    }
-    const { id } = await res.json() as { id: string }
+    const { id } = await api<{ id: string }>("/api/patients", "POST", data)
     set(state => ({ patients: [{ id, ...data }, ...state.patients] }))
     await logAudit("patient_created", "patient", id, { name: data.name })
     return id
   },
 
   updatePatientProfile: async (id, data) => {
-    const res = await fetch(`/api/patients/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new Error((body as { error?: string }).error ?? "Failed to update patient")
-    }
+    // undefined is dropped from JSON, so send null: otherwise removing the last allergy never saves
+    const body = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v ?? null]))
+    await api(`/api/patients/${id}`, "PATCH", body)
     set(state => ({
       patients: state.patients.map(p => p.id === id ? { ...p, ...data } : p),
     }))
@@ -224,15 +224,7 @@ export const useScribeStore = create<ScribeStore>()((set, get) => ({
   },
 
   deletePatient: async (id) => {
-    const res = await fetch("/api/patients", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new Error((body as { error?: string }).error ?? "Failed to delete patient")
-    }
+    await api("/api/patients", "DELETE", { id })
     set(state => ({
       patients: state.patients.filter(p => p.id !== id),
       sessions: state.sessions.filter(s => s.patientId !== id),
@@ -243,28 +235,15 @@ export const useScribeStore = create<ScribeStore>()((set, get) => ({
   fetchAllSessions: async () => {
     const email = get().userEmail
     if (!email) return
-    const supabase = createClient()
-    const { data, error } = await supabase
-      .from("sessions")
-      .select()
-      .eq("doctor_email", email)
-      .order("created_at", { ascending: false })
-    if (error) throw new Error(error.message)
-    set({ sessions: (data ?? []).map(row => rowToSession(row as Record<string, unknown>)) })
+    const { sessions } = await api<{ sessions: Record<string, unknown>[] }>("/api/sessions")
+    set({ sessions: sessions.map(rowToSession) })
   },
 
   fetchSessions: async (patientId) => {
     const email = get().userEmail
     if (!email) return
-    const supabase = createClient()
-    const { data, error } = await supabase
-      .from("sessions")
-      .select()
-      .eq("patient_id", patientId)
-      .eq("doctor_email", email)
-      .order("created_at", { ascending: false })
-    if (error) throw new Error(error.message)
-    const mapped = (data ?? []).map(row => rowToSession(row as Record<string, unknown>))
+    const { sessions } = await api<{ sessions: Record<string, unknown>[] }>(`/api/sessions?patientId=${encodeURIComponent(patientId)}`)
+    const mapped = sessions.map(rowToSession)
     set(state => ({
       sessions: [
         ...state.sessions.filter(s => s.patientId !== patientId),
@@ -274,35 +253,17 @@ export const useScribeStore = create<ScribeStore>()((set, get) => ({
   },
 
 
-  addSession: async (patientId) => {
-    const res = await fetch("/api/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ patientId }),
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new Error((body as { error?: string }).error ?? "Failed to create session")
-    }
-    const { id, createdAt } = await res.json() as { id: string; createdAt: string }
+  addSession: async (patientId, consentConfirmedAt) => {
+    const { id, createdAt } = await api<{ id: string; createdAt: string }>("/api/sessions", "POST", { patientId, consentConfirmedAt })
     const newSession: Session = { id, patientId, createdAt, status: "SCHEDULED" }
     set(state => ({ sessions: [newSession, ...state.sessions] }))
     return id
   },
 
   updateSession: async (id, data) => {
-    const supabase = createClient()
-    const updates: Record<string, unknown> = {}
-    if (data.status        !== undefined) updates.status       = data.status
-    if (data.soap          !== undefined) updates.soap         = data.soap
-    if (data.transcription !== undefined) updates.transcription = data.transcription
-    if (data.audioUrl      !== undefined) updates.audio_url    = data.audioUrl
-    if (data.edits         !== undefined) updates.edits        = data.edits
-    if (data.prescription  !== undefined) updates.prescription = data.prescription
-    if (data.entities      !== undefined) updates.entities     = data.entities
-    if (data.patientId     !== undefined) updates.patient_id   = data.patientId || null
-    const { error } = await supabase.from("sessions").update(updates).eq("id", id)
-    if (error) throw new Error(error.message)
+    // audio_url is written by /api/transcribe when it saves the recording
+    const { audioUrl: _audioUrl, id: _id, createdAt: _createdAt, ...body } = data
+    if (Object.keys(body).length) await api(`/api/sessions/${id}`, "PATCH", body)
     set(state => ({
       sessions: state.sessions.map(s => s.id === id ? { ...s, ...data } : s),
     }))
@@ -315,12 +276,11 @@ export const useScribeStore = create<ScribeStore>()((set, get) => ({
     await get().updateSession(id, { ...extraData, status })
   },
 
-  deleteSession: async (id) => {
-    const supabase = createClient()
-    const { error } = await supabase.from("sessions").delete().eq("id", id)
-    if (error) throw new Error(error.message)
+  deleteSession: async (id, deleteAudio = false) => {
+    const { warning } = await api<{ warning?: string }>(`/api/sessions/${id}${deleteAudio ? "?audio=1" : ""}`, "DELETE")
     set(state => ({ sessions: state.sessions.filter(s => s.id !== id) }))
-    await logAudit("session_deleted", "session", id)
+    await logAudit("session_deleted", "session", id, { audioDeleted: deleteAudio && !warning })
+    return warning
   },
 
   getPatient:  (id) => get().patients.find(p => p.id === id),
@@ -329,35 +289,9 @@ export const useScribeStore = create<ScribeStore>()((set, get) => ({
   prescriptionTemplate: null,
 
   fetchPrescriptionTemplate: async () => {
-    const email = get().userEmail
-    if (!email) return
-    const supabase = createClient()
-    const { data } = await supabase
-      .from("prescription_templates")
-      .select()
-      .eq("doctor_email", email)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    if (!data) { set({ prescriptionTemplate: null }); return }
-    const sz = data.safe_zone as Record<string, number>
-    set({
-      prescriptionTemplate: {
-        id:          data.id,
-        imagePath:   data.image_path,
-        imageUrl:    `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/prescription-templates/${data.image_path}`,
-        imageWidth:  data.image_width,
-        imageHeight: data.image_height,
-        safeZone: {
-          xPct:         sz.x_pct,
-          yPct:         sz.y_pct,
-          widthPct:     sz.width_pct,
-          heightPct:    sz.height_pct,
-          fontSizePt:   sz.font_size_pt,
-          lineHeightPt: sz.line_height_pt,
-        },
-      },
-    })
+    if (!get().userEmail) return
+    const { template } = await api<{ template: PrescriptionTemplate | null }>("/api/prescription-templates")
+    set({ prescriptionTemplate: template })
   },
 
   setPrescriptionTemplate: (template) => set({ prescriptionTemplate: template }),

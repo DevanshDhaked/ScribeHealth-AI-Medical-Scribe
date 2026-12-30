@@ -37,7 +37,6 @@ import {
   Clock,
   Mic,
   User,
-  ShieldCheck,
   UserCheck,
   UserPlus,
   UserMinus,
@@ -48,27 +47,14 @@ import {
 import { toast } from "sonner"
 import { format } from "date-fns"
 import Link from "next/link"
-import { cn } from "@/lib/utils"
 import { logAudit } from "@/lib/audit"
+import { TEMPLATE_LABELS, chiefComplaint, formatDuration, inferTemplate, normaliseNote } from "@/lib/note-templates"
+import { StoreGate } from "@/components/store-gate"
 
 import { NoteSection } from "@/components/features/scribe/note-section"
 import { TranscriptPanel } from "@/components/features/scribe/transcript-panel"
 import { PrescriptionTab } from "@/components/features/scribe/prescription-tab"
 import { EntitiesPanel } from "@/components/features/scribe/entities-panel"
-
-// ── Confidence helpers ──────────────────────────────────────────────────────
-
-function confidenceColor(score: number) {
-  if (score >= 80) return "text-green-700 bg-green-50 border-green-200"
-  if (score >= 60) return "text-yellow-700 bg-yellow-50 border-yellow-200"
-  return "text-red-700 bg-red-50 border-red-200"
-}
-
-function confidenceLabel(score: number) {
-  if (score >= 80) return "High confidence"
-  if (score >= 60) return "Medium confidence"
-  return "Low confidence"
-}
 
 // ── Link Patient Dialog ─────────────────────────────────────────────────────
 
@@ -103,6 +89,7 @@ function LinkPatientDialog({
     try {
       const p = patients.find(p => p.id === selected)
       await updateSession(sessionId, { patientId: selected })
+      router.replace(`/patients/${selected}/sessions/${sessionId}`)
       await logAudit("session_linked", "session", sessionId, { patientId: selected, patientName: p?.name })
       toast.success(`Linked to ${p?.name ?? selected}`)
       onOpenChange(false)
@@ -205,9 +192,9 @@ function DeleteDialog({ open, onOpenChange, sessionId, onDeleted }: DeleteDialog
   const handleDelete = async () => {
     setIsDeleting(true)
     try {
-      await deleteSession(sessionId)
-      await logAudit("session_deleted", "session", sessionId)
-      toast.success("Session deleted")
+      const warning = await deleteSession(sessionId, deleteAudio)
+      if (warning) toast.warning(warning)
+      else toast.success("Session deleted")
       onOpenChange(false)
       onDeleted()
     } catch {
@@ -275,28 +262,15 @@ function SessionProcessingView() {
 export default function SessionPage() {
   const { patientId, sessionId } = useParams()
   const router = useRouter()
-  const { getPatient, getSessions } = useScribeStore()
+  // Read straight from the store, so the page follows every save and status change
+  const patient = useScribeStore(st => st.patients.find(p => p.id === patientId))
+  const session = useScribeStore(st => st.sessions.find(x => x.id === sessionId))
 
-  const [mounted, setMounted] = React.useState(false)
   const [isLinkOpen, setIsLinkOpen] = React.useState(false)
   const [isDeleteOpen, setIsDeleteOpen] = React.useState(false)
+  const [rxOpened, setRxOpened] = React.useState(false)
 
-  React.useEffect(() => { setMounted(true) }, [])
-
-  const patient = React.useMemo(
-    () => (mounted ? getPatient(patientId as string) : null),
-    [patientId, getPatient, mounted]
-  )
-  const sessions = React.useMemo(
-    () => (mounted ? getSessions(patientId as string) : []),
-    [patientId, getSessions, mounted]
-  )
-  const session = React.useMemo(
-    () => sessions.find(s => s.id === sessionId),
-    [sessions, sessionId]
-  )
-
-  if (!mounted || !patient || !session) return null
+  if (!patient || !session) return <StoreGate what="Session" />
 
   const createdAt = new Date(session.createdAt)
   // Session name: PatientName_10Apr2026_0542PM
@@ -309,26 +283,11 @@ export default function SessionPage() {
     minute: "2-digit",
   })
 
-  // Mock AI confidence for demo
-  const hash = session.id.split("").reduce((acc, c) => acc + c.charCodeAt(0), 0)
-  const confidence: number | null = session.status === "COMPLETED" ? 80 + (hash % 19) : null
-
-  // Support both new (template keys) and old (s/o/a/p) soap shapes
-  const finalNote: Record<string, string> = session.soap
-    ? ("subjective" in session.soap
-        ? session.soap
-        : {
-            subjective:   session.soap.s ?? "",
-            objective:    session.soap.o ?? "",
-            assessment:   session.soap.a ?? "",
-            plan:         session.soap.p ?? "",
-            diagnosis:    session.soap.a ?? "",
-            follow_up:    session.soap.p ?? "",
-          })
-    : {}
+  const finalNote = normaliseNote(session.soap)
   const hasNote = Object.values(finalNote).some(v => v?.trim())
   const hasEdits = (session.edits?.length ?? 0) > 0
-  const chiefComplaint = (session.soap?.subjective ?? session.soap?.s ?? "").split("\n")[0]?.trim()
+  const complaint = chiefComplaint(session.soap)
+  const duration  = formatDuration(session.durationSeconds)
 
   // ── Header shared between both render paths ──
   const header = (
@@ -412,7 +371,8 @@ export default function SessionPage() {
   )
 
   // ── Processing path ──
-  const PIPELINE_STATUSES = ["PROCESSING", "RECORDED", "TRANSCRIBED", "IN_PROGRESS"] as const
+  // RECORDED and TRANSCRIBED are not here: if a step failed, the doctor needs the page to retry it
+  const PIPELINE_STATUSES = ["PROCESSING"] as const
   type PipelineStatus = typeof PIPELINE_STATUSES[number]
   if (PIPELINE_STATUSES.includes(session.status as PipelineStatus)) {
     return (
@@ -420,6 +380,20 @@ export default function SessionPage() {
         {dialogs}
         {header}
         <SessionProcessingView />
+      </div>
+    )
+  }
+
+  // Recording never finished (tab closed, computer slept): there is nothing to process
+  if (session.status === "SCHEDULED" || session.status === "IN_PROGRESS") {
+    return (
+      <div className="p-6 max-w-3xl space-y-5">
+        {dialogs}
+        {header}
+        <div className="py-20 text-center space-y-1">
+          <p className="font-medium">This recording was not finished</p>
+          <p className="text-sm text-muted-foreground">No audio was saved. Delete this session and start a new one.</p>
+        </div>
       </div>
     )
   }
@@ -449,22 +423,22 @@ export default function SessionPage() {
           <Badge variant="secondary">Transcribed</Badge>
         ) : session.status === "RECORDED" ? (
           <Badge variant="secondary">Recorded</Badge>
-        ) : session.status === "IN_PROGRESS" ? (
-          <Badge variant="secondary">In progress</Badge>
         ) : (
           <Badge variant="outline" className="capitalize">{session.status.toLowerCase()}</Badge>
         )}
 
         {/* Template */}
         {session.soap && (
-          <Badge variant="secondary">General OPD</Badge>
+          <Badge variant="secondary">{TEMPLATE_LABELS[inferTemplate(session.soap)]}</Badge>
         )}
 
-        {/* Duration — mocked */}
-        <Badge variant="outline" className="gap-1">
-          <Clock className="w-3 h-3" />
-          55s
-        </Badge>
+        {/* Recording length */}
+        {duration && (
+          <Badge variant="outline" className="gap-1">
+            <Clock className="w-3 h-3" />
+            {duration}
+          </Badge>
+        )}
 
         {/* Patient age */}
         {patient.age && (
@@ -481,35 +455,25 @@ export default function SessionPage() {
             Recording saved
           </Badge>
         )}
-
-        {/* AI Confidence */}
-        {confidence !== null && (
-          <span
-            className={cn(
-              "inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border",
-              confidenceColor(confidence)
-            )}
-          >
-            <ShieldCheck className="w-3 h-3" />
-            {confidence}% · {confidenceLabel(confidence)}
-          </span>
-        )}
       </div>
 
       {/* Chief Complaint Card */}
-      {chiefComplaint && (
+      {complaint && (
         <Card>
           <CardContent className="pt-4 pb-3">
             <p className="text-xs uppercase tracking-wide font-medium text-muted-foreground mb-1">
               Chief complaint
             </p>
-            <p className="text-sm">{chiefComplaint}</p>
+            <p className="text-sm">{complaint}</p>
           </CardContent>
         </Card>
       )}
 
       {/* Tabs */}
-      <Tabs defaultValue="note">
+      <Tabs
+        defaultValue={session.status === "RECORDED" ? "transcript" : "note"}
+        onValueChange={tab => tab === "prescription" && setRxOpened(true)}
+      >
         <TabsList>
           <TabsTrigger value="note">Clinical note</TabsTrigger>
           <TabsTrigger value="entities">Entities</TabsTrigger>
@@ -521,7 +485,8 @@ export default function SessionPage() {
 
         {/* Clinical Note */}
         <TabsContent value="note" className="mt-4">
-          <NoteSection session={session} />
+          {/* A new transcript or status starts the note screen fresh */}
+          <NoteSection key={session.status} session={session} />
         </TabsContent>
 
         {/* Entities */}
@@ -534,7 +499,8 @@ export default function SessionPage() {
         </TabsContent>
 
         {/* Prescription */}
-        <TabsContent value="prescription" className="mt-4">
+        {/* Stays mounted once opened, so switching tabs does not lose an unsaved prescription */}
+        <TabsContent value="prescription" forceMount={rxOpened || undefined} className="mt-4 data-[state=inactive]:hidden">
           <PrescriptionTab session={session} patient={patient} />
         </TabsContent>
 
@@ -559,7 +525,7 @@ export default function SessionPage() {
                 <p className="text-sm font-medium">Session recording</p>
                 <audio controls src={session.audioUrl} className="w-full" />
                 <p className="text-xs text-muted-foreground">
-                  Recording is stored securely and linked to this session only.
+                  Only you can play this recording.
                 </p>
               </CardContent>
             </Card>

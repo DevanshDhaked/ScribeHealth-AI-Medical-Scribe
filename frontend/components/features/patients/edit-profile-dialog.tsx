@@ -68,16 +68,21 @@ export function EditProfileDialog({ open, onOpenChange, initial, onSubmit }: Edi
       setInsProvider(initial.insuranceDetails?.provider ?? "")
       setInsPolicy(initial.insuranceDetails?.policyNumber ?? "")
       setInsUntil(initial.insuranceDetails?.validUntil ?? "")
+      setFieldError(null)
+      setCondInput(""); setCondIcd(""); setCondYear("")
+      setAllergyInput(""); setAllergySev("mild"); setAllergyReaction("")
     }
-  }, [open, initial])
+    // only when the dialog opens: `initial` is a new object on every parent render and would wipe typing
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const typedCondition = (): ChronicCondition[] => condInput.trim() ? [{
+    name:          condInput.trim(),
+    icdCode:       condIcd.trim().toUpperCase() || undefined,
+    diagnosedYear: condYear.trim() ? parseInt(condYear) : undefined,
+  }] : []
 
   function addCondition() {
-    if (!condInput.trim()) return
-    setConditions(prev => [...prev, {
-      name: condInput.trim(),
-      icdCode: condIcd.trim() || undefined,
-      diagnosedYear: condYear.trim() ? parseInt(condYear) : undefined,
-    }])
+    setConditions(prev => [...prev, ...typedCondition()])
     setCondInput(""); setCondIcd(""); setCondYear("")
   }
 
@@ -85,13 +90,14 @@ export function EditProfileDialog({ open, onOpenChange, initial, onSubmit }: Edi
     setConditions(prev => prev.filter((_, idx) => idx !== i))
   }
 
+  const typedAllergy = (): Allergy[] => allergyInput.trim() ? [{
+    substance: allergyInput.trim(),
+    severity:  allergySev,
+    reaction:  allergyReaction.trim() || undefined,
+  }] : []
+
   function addAllergy() {
-    if (!allergyInput.trim()) return
-    setAllergies(prev => [...prev, {
-      substance: allergyInput.trim(),
-      severity: allergySev,
-      reaction: allergyReaction.trim() || undefined,
-    }])
+    setAllergies(prev => [...prev, ...typedAllergy()])
     setAllergyInput(""); setAllergySev("mild"); setAllergyReaction("")
   }
 
@@ -100,12 +106,17 @@ export function EditProfileDialog({ open, onOpenChange, initial, onSubmit }: Edi
   }
 
   async function handleSubmit() {
+    if (!!ecName.trim() !== !!ecPhone.trim()) { setFieldError("Emergency contact needs both a name and a phone number."); return }
+    if (!!insProvider.trim() !== !!insPolicy.trim()) { setFieldError("Insurance needs both a provider and a policy number."); return }
+    const allConditions = [...conditions, ...typedCondition()]
+    const allAllergies  = [...allergies, ...typedAllergy()]
+
     setSubmitting(true)
     setFieldError(null)
     try {
       await onSubmit({
-        chronicConditions: conditions.length ? conditions : undefined,
-        allergies: allergies.length ? allergies : undefined,
+        chronicConditions: allConditions.length ? allConditions : undefined,
+        allergies: allAllergies.length ? allAllergies : undefined,
         emergencyContact: ecName.trim() && ecPhone.trim()
           ? { name: ecName.trim(), relationship: ecRel.trim() || undefined, phone: ecPhone.trim() }
           : undefined,

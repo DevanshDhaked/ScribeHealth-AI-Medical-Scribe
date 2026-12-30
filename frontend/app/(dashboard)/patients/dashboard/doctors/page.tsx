@@ -62,14 +62,14 @@ export default async function AdminDoctorsPage() {
       notesRejected:      s?.notesRejected      ?? 0,
       approvalRate:       s?.approvalRate       ?? null,
       lastActive:         s?.lastActive         ?? null,
-      active:             (d as any).active     ?? true,
+      active:             d.is_active           ?? true,
     }
   })
 
   // User map for display names (fallback)
   const userMap: Record<string, { name: string; active: boolean }> = {}
   for (const d of doctors) {
-    userMap[d.email] = { name: d.name, active: (d as any).active ?? true }
+    userMap[d.email] = { name: d.name, active: d.is_active ?? true }
   }
 
   return (

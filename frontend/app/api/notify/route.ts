@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
 
 export const runtime = "nodejs"
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const email = session.user?.email
@@ -31,6 +31,7 @@ export async function POST(req: NextRequest) {
     entity_type: "notification",
     entity_id:   event,
     metadata:    { to, subject, channel: "email" },
+    organization_id: session.user.organizationId ?? null,
   })
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

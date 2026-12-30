@@ -63,11 +63,11 @@ See `docs/architecture.puml` for detailed diagrams.
 | FR-11 | Consultation state transitions are enforced; illegal transitions are blocked | ✅ |
 | FR-12 | Stakeholders are notified automatically on lifecycle events (note ready, approved, failure) | ✅ |
 
-> - **FR-02** — Admins can manage users via the `/api/admin/users` portal, including direct creation of new doctor accounts, generating multi-use invite codes, and toggling activation/deactivation; Audit log UI is fully built and displays live system events with sub-second latency via Supabase Realtime; `login_success` and `logout` events are automatically captured through NextAuth middleware.
+> - **FR-02** — Admins can manage users via the `/api/admin/users` portal, including direct creation of new doctor accounts, generating multi-use invite codes, and toggling activation/deactivation; Audit log UI is fully built and displays system events, refreshed through the API; `login_success` and `logout` events are automatically captured through NextAuth middleware.
 > - **FR-05** — Claude Haiku extracts 6 typed entity categories (symptoms, diagnoses, medications, allergies, vitals, treatment plans) via `/api/extract-entities`; stored as `entities JSONB` on session; displayed in dedicated **Entities tab** in the session view; re-extractable on demand
-> - **FR-09** — `prescription-tab.tsx` has a "Share prescription" dropdown that generates the PDF (via `/api/prescriptions/generate`) then opens Email (`mailto:`), WhatsApp (`wa.me/`), or SMS (`sms:`) with pre-filled prescription content via `prescriptionSharingTemplate()`; sharing available whenever the patient has an email or phone on record; `noteSharingTemplate()` is also defined in `lib/notifications.ts` for a future share-note UI surface
+> - **FR-09** — `prescription-tab.tsx` has a "Share prescription" dropdown that generates the PDF (via `/api/prescriptions/generate`) then opens Email (`mailto:`), WhatsApp (`wa.me/`), or SMS (`sms:`) with pre-filled prescription content via `prescriptionSharingTemplate()`; sharing opens once the note is approved and the patient has an email or phone on record; `noteSharingTemplate()` is also defined in `lib/notifications.ts` for a future share-note UI surface
 > - **FR-10** — All system actions logged: `login_success`, `logout` (via NextAuth signIn/signOut → `logAuditServer`), `patient_created`, `patient_updated`, `patient_deleted`, `session_created`, `session_deleted`, `note_edited`, `note_approved`, `note_rejected`, `note_generated`, `note_regenerated`, `notification_sent` (via `/api/notify`)
-> - **FR-11** — `lib/session-state-machine.ts` defines `VALID_TRANSITIONS` map + `assertTransition()` which throws on illegal jumps; `transitionSession()` in the store validates every status change before writing; `APPROVED` is terminal (no further transitions); `REJECTED → UNDER_REVIEW` is the only regeneration path; sessions now start in `SCHEDULED` and advance through the full 7-state chain
+> - **FR-11** — `lib/session-state-machine.ts` defines `VALID_TRANSITIONS` map + `assertTransition()` which throws on illegal jumps; `transitionSession()` in the store validates every status change before writing, and `PATCH /api/sessions/[id]` checks it again on the server and refuses edits to an approved note; `APPROVED` is terminal (no further transitions); `REJECTED → UNDER_REVIEW` is the only regeneration path; sessions now start in `SCHEDULED` and advance through the full 7-state chain
 
 ---
 
@@ -82,7 +82,7 @@ See `docs/architecture.puml` for detailed diagrams.
 | NFR-05 | **Reliability** — Transcription failures recovered via retry; no data loss on pipeline error | Drives retry mechanism, session status persistence | ✅ |
 
 > - **NFR-01** — Supabase enforces TLS; NextAuth JWT with configurable expiry; all data encrypted at rest
-> - **NFR-02** — Transcription pipeline is non-blocking: `RecordingModal` calls `POST /api/transcribe` and processes the result asynchronously without blocking the UI; CRUD under 500ms via Supabase direct queries
+> - **NFR-02** — Transcription pipeline is non-blocking: `RecordingModal` calls `POST /api/transcribe` and processes the result asynchronously without blocking the UI; CRUD goes through session-checked Next.js API routes
 > - **NFR-03** — Fully extensible on both axes: (1) transcription providers via `TranscriptionServiceFactory` (`TranscriptionProvider` interface + `SarvamTranscriptionProvider` — swap to Whisper/Google STT with one new class + one env var change); (2) SOAP note templates via `SoapNoteGenerator` Template Method (new specialty = new subclass only)
 > - **NFR-04** — Global append-only `audit_logs` table; all key actions logged with actor + timestamp + entity; admin view built
 > - **NFR-05** — `withRetry()` wrapper retries transcription up to 3 times (1s → 2s backoff); transcript saved even if note generation fails
@@ -124,6 +124,22 @@ See `docs/architecture.puml` for detailed diagrams.
 | **Immutable Audit Logging** | NFR-04 Auditability | Every state-changing action appends to `audit_logs` table; accessible via admin-only `/dashboard/audit-log` |
 
 ---
+
+
+## Privacy and safety rules
+
+- **The browser never talks to the database.** Every read and write goes through an API route that checks who is signed in. Row Level Security is on with no public policies. Do not turn it off.
+- **Recordings are private.** Only the doctor who made one can play it, through a link that expires after 10 minutes.
+- **Consent time is saved** with each session. Audio goes to Sarvam AI and text to Anthropic, and the consent screen says so.
+- **Approved notes are locked on the server.** Prescriptions can be downloaded or shared only after approval.
+- **Allergy warning** when a prescribed medicine matches a recorded allergy. It uses a short name list, not a drug database, so no warning does not mean a medicine is safe.
+- **Failed steps can be retried.** The recording is saved before transcription starts.
+
+Upgrading an older database: run `frontend/supabase/schema.sql` again. It is safe to re-run.
+
+Tests: `cd frontend && npm test`
+
+This is a course project. It has not been tested with real patients or reviewed for clinical use.
 
 ## Key Features
 

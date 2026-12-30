@@ -32,7 +32,9 @@ export function SiteHeader() {
       list.push({ label: "Patients", href: "/patients", active: segments.length === 1 })
 
       const patientId = segments[1]
-      if (patientId && patientId !== "dashboard") {
+      if (patientId === "sessions") {
+        list[0] = { label: "Sessions", href: pathname, active: true }
+      } else if (patientId && patientId !== "dashboard") {
         const patient = patients.find(p => p.id === patientId)
         list.push({
           label:  patient?.name ?? "Patient",

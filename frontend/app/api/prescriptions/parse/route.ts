@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import Anthropic from "@anthropic-ai/sdk"
 
 export const runtime = "nodejs"
@@ -12,7 +12,7 @@ function extractJson<T>(text: string): T | null {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const apiKey = process.env.ANTHROPIC_API_KEY
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
 
   const res = await client.messages.create({
     model: "claude-haiku-4-5-20251001",
-    max_tokens: 1024,
+    max_tokens: 2048,
     messages: [{
       role: "user",
       content: `You are a medical assistant helping a doctor write a patient-facing prescription.

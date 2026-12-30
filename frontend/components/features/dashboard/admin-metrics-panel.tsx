@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo, useRef } from "react"
+import { useEffect, useState, useMemo } from "react"
 import { useSession } from "next-auth/react"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -68,7 +68,7 @@ interface UsageMetrics {
 const chartConfig = {
   count: {
     label: "Prescriptions",
-    color: "hsl(var(--primary))",
+    color: "var(--primary)",
   }
 }
 
@@ -77,14 +77,11 @@ export function AdminMetricsPanel() {
   const token               = session?.user?.accessToken
   const orgName             = session?.user?.organizationName || "Your Organization"
 
-  const orgId = (session?.user as any)?.organizationId as string | undefined
-
   const [stats,      setStats]      = useState<Stats | null>(null)
   const [metrics,    setMetrics]    = useState<UsageMetrics | null>(null)
   const [timeRange,  setTimeRange]  = useState<'7d' | '30d'>('7d')
   const [rawLogs,    setRawLogs]    = useState<AuditEntry[]>([])
   const [rawDoctors, setRawDoctors] = useState<any[]>([])
-  const rawDoctorsRef = useRef<any[]>([])
   const [activityDay, setActivityDay] = useState<Date | null>(null)
 
   useEffect(() => {
@@ -95,7 +92,7 @@ export function AdminMetricsPanel() {
       return r.json().catch(() => null)
     }
 
-    Promise.all([
+    const load = () => Promise.all([
       fetch(`${API}/admin/stats`, { headers: { Authorization: `Bearer ${token}` } }).then(safeJson),
       fetch(`${API}/admin/users`, { headers: { Authorization: `Bearer ${token}` } }).then(safeJson),
       fetch("/api/audit?limit=2000").then(r => {
@@ -154,7 +151,6 @@ export function AdminMetricsPanel() {
       const knownEmails = new Set(doctors.map((d: any) => d.email.toLowerCase()))
 
       setRawLogs(logs)
-      rawDoctorsRef.current = doctors
       setRawDoctors(doctors)
       setStats(s)
       setMetrics({
@@ -166,88 +162,12 @@ export function AdminMetricsPanel() {
         doctorActivity: activity.sort((a: any, b: any) => b.lastActiveTs - a.lastActiveTs).slice(0, 5)
       })
     })
+
+    // Refresh through the API. The browser has no direct database access, so no live subscription.
+    load().catch(() => {})
+    const timer = setInterval(() => { if (!document.hidden) load().catch(() => {}) }, 15_000)
+    return () => clearInterval(timer)
   }, [token])
-
-  // ── Real-time updates ─────────────────────────────────────────
-  useEffect(() => {
-    if (!token || !orgId) return
-
-    const { createClient } = require("@/utils/supabase/client")
-    const supabase = createClient()
-
-    const auditChannel = supabase
-      .channel('audit-changes')
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'audit_logs',
-        filter: `organization_id=eq.${orgId}`,
-      }, (payload: any) => {
-        const newLog = payload.new as AuditEntry
-
-        // Keep rawLogs in sync so day-filter table stays current
-        setRawLogs(prev => [newLog, ...prev])
-
-        if (newLog.action === "prescription_generated") {
-          const isKnown = rawDoctorsRef.current.some(
-            d => d.email.toLowerCase() === newLog.user_email.toLowerCase()
-          )
-          setMetrics(prev => {
-            if (!prev) return prev
-            return {
-              ...prev,
-              totalPrescriptions: isKnown ? prev.totalPrescriptions + 1 : prev.totalPrescriptions,
-              doctorActivity: prev.doctorActivity.map(d =>
-                d.email.toLowerCase() === newLog.user_email.toLowerCase()
-                  ? { ...d, prescriptions: d.prescriptions + 1, lastActive: 'Just now', lastActiveTs: Date.now(), status: 'Active' as const }
-                  : d
-              ),
-            }
-          })
-        }
-
-        if (newLog.action === "login_success") {
-          const now7d = Date.now() - 7 * 24 * 60 * 60 * 1000
-          setMetrics(prev => {
-            if (!prev) return prev
-            const wasInactive = prev.doctorActivity.find(
-              d => d.email.toLowerCase() === newLog.user_email.toLowerCase() && d.lastActiveTs < now7d
-            )
-            return {
-              ...prev,
-              active7d: wasInactive ? prev.active7d + 1 : prev.active7d,
-              doctorActivity: prev.doctorActivity.map(d =>
-                d.email.toLowerCase() === newLog.user_email.toLowerCase()
-                  ? { ...d, lastActive: 'Just now', lastActiveTs: Date.now(), status: 'Active' as const }
-                  : d
-              ),
-            }
-          })
-        }
-      })
-      .subscribe()
-
-    // Refresh stats cards whenever a profile is created or updated (e.g. activation toggle)
-    const profilesChannel = supabase
-      .channel('profiles-changes')
-      .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'profiles',
-        filter: `organization_id=eq.${orgId}`,
-      }, () => {
-        fetch(`${API}/admin/stats`, { headers: { Authorization: `Bearer ${token}` } })
-          .then(r => (r.ok ? r.json() : null))
-          .then(s => { if (s) setStats(s) })
-          .catch(() => {})
-      })
-      .subscribe()
-
-    return () => {
-      supabase.removeChannel(auditChannel)
-      supabase.removeChannel(profilesChannel)
-    }
-  }, [token, orgId])
 
   const chartData = useMemo(() =>
     timeRange === '7d' ? metrics?.trendData7d : metrics?.trendData30d,

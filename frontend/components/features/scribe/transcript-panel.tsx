@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Loader2, RefreshCw } from "lucide-react"
 import { Session, useScribeStore } from "@/lib/mock-store"
+import { logAudit } from "@/lib/audit"
 import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 
@@ -14,22 +15,33 @@ interface TranscriptPanelProps {
 
 export function TranscriptPanel({ session }: TranscriptPanelProps) {
   const router = useRouter()
-  const { updateSession } = useScribeStore()
+  const { updateSession, transitionSession } = useScribeStore()
   const [isTranscribing, setIsTranscribing] = React.useState(false)
   const hasAudio = !!session.audioUrl
   const hasTranscript = !!session.transcription
 
+  const isLocked = session.status === "APPROVED"
+
   const handleTranscribe = async () => {
     setIsTranscribing(true)
     try {
-      await new Promise(r => setTimeout(r, 3000))
-      await updateSession(session.id, {
-        transcription: "Patient: Doctor, I've been having a fever for three days now, along with a sore throat and mild cough.\n\nDoctor: I see. Any chills or body aches?\n\nPatient: Yes, some body aches, but the fever is the main concern. It gets quite high in the evenings.\n\nDoctor: Let me examine you. Your throat looks inflamed. Based on the examination, this appears to be a bacterial throat infection. I'll prescribe antibiotics for five days along with a fever reducer as needed.",
-      })
+      const fd = new FormData()
+      fd.append("sessionId", session.id)
+      const res  = await fetch("/api/transcribe", { method: "POST", body: fd })
+      const data = await res.json().catch(() => ({})) as { transcript?: string; error?: string }
+      if (!res.ok) throw new Error(data.error ?? "Transcription failed")
+      if (!data.transcript?.trim()) throw new Error("No speech was heard in the recording")
+
+      if (session.status === "RECORDED") {
+        await transitionSession(session.id, "TRANSCRIBED", { transcription: data.transcript })
+      } else {
+        await updateSession(session.id, { transcription: data.transcript })
+      }
+      await logAudit("session_transcribed", "session", session.id)
       toast.success("Transcript ready")
       router.refresh()
-    } catch {
-      toast.error("Transcription failed")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Transcription failed")
     } finally {
       setIsTranscribing(false)
     }
@@ -65,7 +77,7 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
   // Path B — transcript exists
   return (
     <div className="space-y-3">
-      {hasAudio && (
+      {hasAudio && !isLocked && (
         <div className="flex justify-end">
           <Button
             variant="outline"

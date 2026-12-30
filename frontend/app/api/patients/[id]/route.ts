@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
-import type { ChronicCondition, Allergy, EmergencyContact, InsuranceDetails } from "@/lib/mock-store"
+import { PatientProfileBuilder, PatientProfileError } from "@/lib/patient-profile-builder"
 
 export const runtime = "nodejs"
 
@@ -10,36 +10,29 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  const session = await activeSession()
+  const email = session?.user?.email
+  if (!email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-  const doctorEmail = session.user?.email
-  if (!doctorEmail) return NextResponse.json({ error: "No email in session" }, { status: 400 })
-
-  const body = await req.json() as {
-    email?: string
-    phone?: string
-    chronicConditions?: ChronicCondition[]
-    allergies?: Allergy[]
-    emergencyContact?: EmergencyContact
-    insuranceDetails?: InsuranceDetails
+  const body = await req.json()
+  let updates: Record<string, unknown>
+  try {
+    updates = new PatientProfileBuilder()
+      .withContact(body.email, body.phone)
+      .withChronicConditions(body.chronicConditions)
+      .withAllergies(body.allergies)
+      .withEmergencyContact(body.emergencyContact)
+      .withInsurance(body.insuranceDetails)
+      .build()
+  } catch (err) {
+    if (err instanceof PatientProfileError) return NextResponse.json({ error: err.message }, { status: 400 })
+    throw err
   }
+  if (!Object.keys(updates).length) return NextResponse.json({ ok: true })
 
-  const updates: Record<string, unknown> = {}
-  if (body.email             !== undefined) updates.email              = body.email
-  if (body.phone             !== undefined) updates.phone              = body.phone
-  if (body.chronicConditions !== undefined) updates.chronic_conditions = body.chronicConditions
-  if (body.allergies         !== undefined) updates.allergies          = body.allergies
-  if (body.emergencyContact  !== undefined) updates.emergency_contact  = body.emergencyContact
-  if (body.insuranceDetails  !== undefined) updates.insurance_details  = body.insuranceDetails
-
-  const supabase = createServiceClient()
-  const { error } = await supabase
-    .from("patients")
-    .update(updates)
-    .eq("id", id)
-    .eq("doctor_email", doctorEmail)
-
+  const { data, error } = await createServiceClient()
+    .from("patients").update(updates).eq("id", id).eq("doctor_email", email).select("id")
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  if (!data?.length) return NextResponse.json({ error: "Patient not found" }, { status: 404 })
   return NextResponse.json({ ok: true })
 }

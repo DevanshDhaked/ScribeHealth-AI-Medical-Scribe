@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { activeSession } from "@/lib/api-auth"
 import { createServiceClient } from "@/utils/supabase/service"
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
+import { PDFDocument, PDFFont, rgb, StandardFonts } from "pdf-lib"
 
 export const runtime = "nodejs"
 export const maxDuration = 30
@@ -14,7 +14,21 @@ interface Medicine {
   timing: string
 }
 
+/** Break text into lines that fit `width`, measured with the real font. */
+function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
+  const out: string[] = []
+  let line = ""
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word
+    if (line && font.widthOfTextAtSize(next, size) > width) { out.push(line); line = word }
+    else line = next
+  }
+  if (line) out.push(line)
+  return out
+}
+
 interface GenerateRequest {
+  sessionId: string
   templateId: string
   patientName: string
   age: string
@@ -26,7 +40,7 @@ interface GenerateRequest {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await activeSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const body = await req.json() as GenerateRequest
@@ -35,6 +49,14 @@ export async function POST(req: NextRequest) {
 
   const doctorEmail = session.user?.email
   if (!doctorEmail) return NextResponse.json({ error: "No email in session" }, { status: 400 })
+
+  // Only an approved note may leave the clinic as a prescription (FR-08, FR-09)
+  const { data: visit } = await supabase
+    .from("sessions").select("status").eq("id", body.sessionId ?? "").eq("doctor_email", doctorEmail).maybeSingle()
+  if (!visit) return NextResponse.json({ error: "Session not found" }, { status: 404 })
+  if (visit.status !== "APPROVED") {
+    return NextResponse.json({ error: "Approve the clinical note before creating the prescription." }, { status: 409 })
+  }
 
   // Fetch template row and verify ownership
   const { data: tmpl, error: tmplError } = await supabase
@@ -68,7 +90,6 @@ export async function POST(req: NextRequest) {
   const pageHeight  = A4_WIDTH_PT * aspectRatio
 
   const pdfDoc = await PDFDocument.create()
-  const page   = pdfDoc.addPage([A4_WIDTH_PT, pageHeight])
 
   // Embed letterhead
   const isJpeg   = tmpl.image_path.endsWith(".jpg") || tmpl.image_path.endsWith(".jpeg")
@@ -76,7 +97,12 @@ export async function POST(req: NextRequest) {
     ? await pdfDoc.embedJpg(imgBuffer)
     : await pdfDoc.embedPng(imgBuffer)
 
-  page.drawImage(embedded, { x: 0, y: 0, width: A4_WIDTH_PT, height: pageHeight })
+  const newPage = () => {
+    const p = pdfDoc.addPage([A4_WIDTH_PT, pageHeight])
+    p.drawImage(embedded, { x: 0, y: 0, width: A4_WIDTH_PT, height: pageHeight })
+    return p
+  }
+  let page = newPage()
 
   // Safe zone coordinates (percentage → points)
   const sz = tmpl.safe_zone as Record<string, number>
@@ -101,25 +127,13 @@ export async function POST(req: NextRequest) {
   // Build text lines
   const lines: Array<{ text: string; bold: boolean; indent: number }> = []
 
-  lines.push({ text: `${body.patientName}   Age: ${body.age}   ${body.dateStr}`, bold: true, indent: 0 })
+  lines.push({ text: `${body.patientName}  ·  Age: ${body.age}  ·  ${body.dateStr}`, bold: true, indent: 0 })
   if (body.reasonForVisit) lines.push({ text: `Reason for visit: ${body.reasonForVisit}`, bold: false, indent: 0 })
   lines.push({ text: "", bold: false, indent: 0 })
 
   if (body.whatsWrong) {
     lines.push({ text: "What's wrong:", bold: true, indent: 0 })
-    // Word-wrap whatsWrong
-    const words = body.whatsWrong.split(" ")
-    let line = ""
-    const maxChars = Math.floor(zoneWidth / (fontSizePt * 0.55))
-    for (const w of words) {
-      if ((line + " " + w).trim().length > maxChars) {
-        lines.push({ text: line.trim(), bold: false, indent: 8 })
-        line = w
-      } else {
-        line = (line + " " + w).trim()
-      }
-    }
-    if (line) lines.push({ text: line, bold: false, indent: 8 })
+    lines.push({ text: body.whatsWrong, bold: false, indent: 8 })
     lines.push({ text: "", bold: false, indent: 0 })
   }
 
@@ -141,21 +155,26 @@ export async function POST(req: NextRequest) {
     })
   }
 
-  // Draw lines top-to-bottom within safe zone
+  // Draw top-to-bottom inside the safe zone. When it is full, carry on to a new page:
+  // a medicine must never be dropped from a prescription.
+  const zoneBottom = pageHeight - zoneY - zoneHeight
   let cursorY = pdfZoneTop - lineHeightPt
-  for (const line of lines) {
-    if (!line.text) { cursorY -= lineHeightPt * 0.5; continue }
-    if (cursorY < pageHeight - zoneY - zoneHeight) break
-
-    page.drawText(line.text, {
-      x:    zoneX + line.indent,
-      y:    cursorY,
-      size: fontSizePt,
-      font: line.bold ? fontBold : fontRegular,
-      color: rgb(0, 0, 0),
-      maxWidth: zoneWidth - line.indent,
-    })
-    cursorY -= lineHeightPt
+  try {
+    for (const line of lines) {
+      if (!line.text) { cursorY -= lineHeightPt * 0.5; continue }
+      const font = line.bold ? fontBold : fontRegular
+      for (const text of wrap(line.text, font, fontSizePt, zoneWidth - line.indent)) {
+        if (cursorY < zoneBottom) { page = newPage(); cursorY = pdfZoneTop - lineHeightPt }
+        page.drawText(text, { x: zoneX + line.indent, y: cursorY, size: fontSizePt, font, color: rgb(0, 0, 0) })
+        cursorY -= lineHeightPt
+      }
+    }
+  } catch {
+    // ponytail: built-in PDF fonts are Latin only; embed Noto Sans Devanagari to support Hindi
+    return NextResponse.json(
+      { error: "The PDF supports English letters only. Please rewrite any Hindi text or special symbols." },
+      { status: 422 },
+    )
   }
 
   const pdfBytes = Buffer.from(await pdfDoc.save())
@@ -163,7 +182,7 @@ export async function POST(req: NextRequest) {
   return new NextResponse(pdfBytes, {
     headers: {
       "Content-Type":        "application/pdf",
-      "Content-Disposition": `attachment; filename="prescription_${body.patientName.replace(/\s+/g, "_")}.pdf"`,
+      "Content-Disposition": `attachment; filename="prescription_${body.patientName.replace(/[^A-Za-z0-9]+/g, "_")}.pdf"`,
     },
   })
 }
