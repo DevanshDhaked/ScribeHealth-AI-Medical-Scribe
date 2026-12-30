@@ -1,0 +1,79 @@
+# ===========================
+# Maven build output
+# ===========================
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# ===========================
+# Java
+# ===========================
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+*.zip
+*.tar.gz
+*.rar
+hs_err_pid*
+replay_pid*
+
+# ===========================
+# Spring Boot
+# ===========================
+application-local.yml
+application-secret.properties
+
+# ===========================
+# IntelliJ IDEA
+# ===========================
+.idea/
+*.iws
+*.iml
+*.ipr
+
+# ===========================
+# VS Code
+# ===========================
+.vscode/
+*.code-workspace
+
+# ===========================
+# macOS
+# ===========================
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+
+# ===========================
+# Environment / Secrets
+# ===========================
+.env
+.env.*
+*.pem
+*.key
+secrets.properties
+
+# ===========================
+# Project Notes
+# ===========================
+descrip.md
+
+
+application.properties
+backend/db/
+
+# ===========================
+# Local tooling / logs
+# ===========================
+.claude/
+.agents/
+celery.log
+CREDENTIALS.md
+.next/
+skills-lock.json
+frontend/tsconfig.tsbuildinfo
+.mcp.json
