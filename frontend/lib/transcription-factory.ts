@@ -25,7 +25,7 @@ export class SarvamTranscriptionProvider implements TranscriptionProvider {
     const form = new FormData()
     form.append(
       "file",
-      new File([audioBuffer], "recording.webm", { type: mimeType }),
+      new File([new Uint8Array(audioBuffer)], "recording.webm", { type: mimeType }),
     )
     form.append("model", "saarika:v2.5")
 

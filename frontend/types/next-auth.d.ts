@@ -17,6 +17,7 @@ declare module "next-auth" {
       accessToken:       string
       organizationId?:   string | null
       organizationName?: string | null
+      isActive?:         boolean
     }
   }
 }

@@ -7,8 +7,9 @@ export const runtime = "nodejs"
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   const session = await auth()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
@@ -36,7 +37,7 @@ export async function PATCH(
   const { error } = await supabase
     .from("patients")
     .update(updates)
-    .eq("id", params.id)
+    .eq("id", id)
     .eq("doctor_email", doctorEmail)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
